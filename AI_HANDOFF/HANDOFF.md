@@ -1,5 +1,25 @@
 # word_tool 当前交接说明
 
+## 2026-12-24 右侧统一 AI 助手与 OnlyOffice 选区桥接
+
+用户要求把 AI 问答统一到右侧栏，并能直接选中当前图表或 Word 文字继续提问。已完成三栏 Agent 工作台：左侧导航、中间工作区、右侧统一 AI 助手。
+
+- 桌面端右侧 AI 侧栏固定显示；窄屏收为右侧抽屉，通过右下角“✦ AI 助手”悬浮按钮打开。AI 侧栏在 `/overview`、`/generate`、`/charts`、`/reports` 四个页面共享，不随页面切换丢失上下文。
+- 右侧 AI 侧栏标题区增加“»”收起按钮；桌面端收起后中间工作区多出 340px（1440px 视口下 864px → 1204px），右下角保留“✦ AI 助手”悬浮按钮恢复。收起状态用 `localStorage` 记忆；移动端继续使用右侧抽屉。
+- 中间工作区上方的整条页面抬头已移除，不再占用纵向空间。左侧主导航顶部增加收起按钮，收起后中间工作区增加 236px 宽度，左上角保留悬浮“☰”展开按钮；收起状态写入 `localStorage`，刷新后保持。移动端 AI 入口改为右下角悬浮按钮，不占页面布局。
+- 侧栏提供“选图表”和“打开 Word”两个直接入口：前者跳到 `/charts` 并自动带入当前图表；后者直接跳到 `/reports` 并打开 OnlyOffice（或轻量回退编辑器）。编辑器打开后侧栏显示“选区自动同步中”，用户选中的文字或图片会立即更新为右侧引用，不再提供“引用选区到 AI / 取当前 Word 选区”等手动按钮。
+- 已引用的图表或 Word chip 可点击回到来源：图表 chip 回到对应 artifact，Word chip 回到报告页并重新打开编辑器；只有点“×”才会移除上下文。
+- OnlyOffice 选区改为持续同步：插件开启 `initOnSelectionChanged`，每次重新划选文字都会刷新右侧 chip。图片选区通过 `GetSelectionType` 与 `GetImageDataFromSelection` 读取，上传到任务 `word_selections/` 并用 SHA-256 / 感知哈希匹配报告 artifact；匹配成功时 chip 显示缩略图和图表名，AI 上下文同时带入该图表真实数据。
+- Word 编辑器打开时，`app-shell.editor-open` 会隐藏页脚并把工作区上下边距压到 10px，编辑器高度由 `calc(100vh - 165px)` 改为接近整屏 `calc(100dvh - 20px)`；OnlyOffice 开启 `compactHeader`，自定义顶栏压成单行，不再额外挤占文档区域。
+- `/charts` 选中任一已生成图表后自动加入图表上下文 chip，可在右侧继续追问；原“AI 解析这张图”结构化解读保留为快捷入口，并新增“在右侧提问”按钮。
+- `/charts` 的左侧长缩略图列表已移除，改为顶部“选择图表或表格”下拉框 + 前后切换按钮和位置计数；图表、图表看点和数据预览占满中间宽度，图表展示高度提高到 `clamp(390px, 54vh, 640px)`。
+- `/reports` 的 OnlyOffice 和轻量编辑器都改为页内工作区，打开编辑时隐藏报告卡片但不遮挡右侧 AI 侧栏。编辑器顶部只显示“选区自动同步”，侧栏显示“选区自动同步中”。
+- 新增本地 OnlyOffice 系统插件 `tools/onlyoffice-plugin/ai-sidebar-bridge/`，GUID 为 `asc.{3E5D8F7A-6B42-4C91-9A73-5F2D8E4B1C66}`。`start_onlyoffice.command` 每次启动会把插件同步到容器的 `/var/www/onlyoffice/documentserver/sdkjs-plugins/ai-sidebar-bridge-v3/`；OnlyOffice 对插件静态资源返回一年 `immutable` 缓存，因此升级插件必须使用新的版本化目录，`report/office/config` 当前指向 `ai-sidebar-bridge-v3/config.json`。插件借 `initOnSelectionChanged` 主动推送选区，经 `Common.Gateway.sendInfo` / `postMessage` 回传页面，并保留 `serviceCommand("aiGetSelection")` 查询能力。
+- 新增 `scripts/report_assistant.py`、`GET /api/ai/status`、`POST /api/ai/chat`。请求携带 `message`、历史对话和 `context`（页面、任务、报告、图表节点、Word 文字选区或图片选区）；服务端汇总当前报告正文摘要、图表看点/真实数据预览、匹配图表和选区后调用 OpenAI-compatible 接口，返回 `ready / unavailable / error`。沿用 `web_demo_profile.json` 的 `chart_ai` 配置并继承 `word_pipeline.narrative_llm`；需要环境变量 `DEEPSEEK_API_KEY`，未配置时不伪造回答并明确提示。
+- 验证：`scripts/check_demo_dashboard.py` 通过，新增 `unified_ai_sidebar`、`sidebar_direct_flow`、`chart_ai_context`、`automatic_selection_no_buttons`、`word_selection_live_refresh`、`word_image_reference`、`editor_full_height`、`ai_chat_api`、`left_sidebar_collapse`、`ai_sidebar_collapse`、`artifact_selector`、`no_top_header`。真实 Edge/Chromium 已确认：左栏收起后中间宽度 864px → 1100px，右侧 AI 收起后 864px → 1204px；图表页下拉选择器可用且无 22 项缩略图列表；上方 `.workspace-header` 已不存在；OnlyOffice 编辑器高度 885px → 1030px（1050px 视口）；重新划选文字 chip 会变化；真实点选 Word 图表图片会自动出现“指标共性图”缩略图引用并匹配对应 artifact；轻量编辑器也覆盖了选区刷新。无 Key 的对话提示与模拟模型调用均通过。
+- OnlyOffice 页内保存也在隔离副本上复测通过：从 v5 保存为 v6，写入测试标记，后台 `editor_finalize` 为 `ready`，QA `pass`，重新分页 24 → 22 页；临时副本已清理，没有改正式报告。
+- 本轮 OnlyOffice、AI 侧栏与交接改动仍在工作区，尚未提交或推送；上一检查点 `e23dbc2` 已在远端。`.DS_Store`、`slides_work/` 仍为无关本地未跟踪项。
+
 ## 2026-12-24 本地工作台端口调整为 8776
 
 用户在 Microsoft Edge 打开 `http://127.0.0.1:8766` 时，旧标签页仍显示另一个本地
@@ -13,6 +33,18 @@
 `Cache-Control: no-store`，已验证携带未来 `If-Modified-Since` 和旧 ETag 仍返回
 `200` 与当前工作台 HTML，避免本机端口复用时浏览器继续展示上一项目的缓存页。
 后续本机统一使用 8776；历史 8766 的检查记录保留原文。
+
+## 2026-12-24 OnlyOffice 页内 Word 编辑
+
+用户要求做到标准 Word 那样的页内实时编辑。已完成 OnlyOffice Document Server 接入，报告审阅页的“在线编辑 Word”现在默认打开 OnlyOffice 页内编辑器；原来的左右分栏编辑器保留为服务不可用时的轻量回退。
+
+- 本地检查点在 `e23dbc2 完成 Mac 适配与学科报告 Agent 工作台`，已推送到 `origin/codex/mac-portability` 并快进同步 `origin/main`；`.DS_Store` 与 `slides_work/` 仍是本地未跟踪产物。
+- OnlyOffice 镜像 `onlyoffice/documentserver:latest`（arm64，digest `sha256:ca17889f10b11141cc6441836aebdd2835cf3e1b49681b2fd6e155c94b7850b3`，约 947MB），容器 `word-tool-onlyoffice`，只绑定 `127.0.0.1:8088 -> 80`，本地关闭 JWT；数据卷 `word_tool_onlyoffice_data`、日志卷 `word_tool_onlyoffice_log`。Colima default 实例为 4 CPU、8GiB。
+- OnlyOffice 10 默认 SSRF 防护会拒绝 `host.docker.internal` 的私有地址；`start_onlyoffice.command` 会把容器 `/etc/onlyoffice/documentserver/local.json` 的 `services.CoAuthoring.request-filtering-agent.allowPrivateIPAddress` 设为 `true` 并重启容器，再等待 `http://127.0.0.1:8088/healthcheck` 返回 true。`start_report_demo.command` 也会先调用它；失败时自动保留轻量编辑器回退。
+- Flask 新增接口：`GET /api/jobs/<id>/report/office/config`（创建编辑会话、返回 OnlyOffice 配置和 32 位 session id）、`GET /api/office/files/<job>/<session>`（给容器下载 DOCX）、`POST /api/office/callback/<job>/<session>`（接收状态 1/2/4/6 等回调并保存）、`POST /api/jobs/<id>/report/office/forcesave`（CommandService 强制保存）、`GET /api/jobs/<id>/report/office/session/<session>`、`POST .../finish`（忽略关闭时的重复回调）。回调用 `host.docker.internal:8776` 访问 Flask，文件接口已验证容器可直接读取。
+- 最初曾使用 `#office-dialog` 全屏弹窗嵌入 OnlyOffice；现已由上方统一侧栏改动替换为报告页内的 `#office-workspace`，使 OnlyOffice 编辑与右侧 AI 助手同时可见。点击“保存并返回”仍会触发强制保存并轮询会话状态，检测到 changed 后关闭编辑器、更新任务状态，并在后台完成目录更新、真实分页渲染与 QA。重复内容用 `last_uploaded_hash` 去重；较早版本的 finalize 不会覆盖较新版本。
+- 验证：`check_demo_dashboard.py` 通过，检查列表包含 `onlyoffice_available`；临时任务副本上用 OnlyOffice 输入“【OnlyOffice保存验证】”并保存，得到 `document_version=6`、后台 finalize ready、QA pass、测试文本写入新 DOCX，随后清理临时副本，没有修改用户正式报告。OnlyOffice 重新分页后页数可能和 LibreOffice 初稿不同（示例从 24 页变为 22 页），以后台最终 QA/页数为准。同一页面连续打开/关闭 OnlyOffice 两次也通过。
+- 现有 OnlyOffice 配置是本地单用户模式：JWT 关闭、只绑定 127.0.0.1；开放给多人或局域网前必须启用 JWT、HTTPS、登录和访问控制。
 
 ## 2026-12-24 Word 快速保存与后台分页更新
 

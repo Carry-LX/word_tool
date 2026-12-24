@@ -8,4 +8,7 @@ if [[ ! -x .venv/bin/python ]]; then
     print "Run setup_new_computer.command first."
     exit 1
 fi
+if [[ -x ./start_onlyoffice.command ]]; then
+    ./start_onlyoffice.command || print "OnlyOffice 未启动，在线编辑将回退到轻量文本编辑器。"
+fi
 exec .venv/bin/python -B scripts/run_demo_dashboard.py

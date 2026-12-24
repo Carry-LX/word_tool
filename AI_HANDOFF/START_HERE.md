@@ -12,6 +12,9 @@
 中文宋体、字母数字 Times New Roman，QA 不一致会阻断交付。
 2026-11-06 的 ESI 前千分之一批量交付见 HANDOFF 同名小节：
 `outputs/esi_top1pm_20261106/` 与同名压缩包。
+2026-12-24 的右侧统一 AI 助手、图表/Word 选区问答与 OnlyOffice 页内编辑见
+HANDOFF 的“右侧统一 AI 助手与 OnlyOffice 选区桥接”小节；本机入口统一为
+`http://127.0.0.1:8776`。
 
 1. `HANDOFF.md`：当前目标、实现链路、交付物与未完成事项。
 2. `DECISIONS.md`：已经形成的关键约定，以及旧文档冲突的处理方式。

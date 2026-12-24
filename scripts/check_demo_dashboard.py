@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import hashlib
+import base64
 import json
 import os
+import urllib.request
+import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
 
-from demo_runtime import PROJECT_DIR, configuration, write_json
+from demo_runtime import PROJECT_DIR, configuration, job_root, write_json
 from run_demo_dashboard import create_app
 
 OUTPUT = PROJECT_DIR / "outputs/web_demo_validation"
@@ -20,6 +24,22 @@ def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
     client = create_app().test_client()
     bootstrap = client.get("/api/bootstrap").json
+    previous_ai_key = os.environ.pop("DEEPSEEK_API_KEY", None)
+    try:
+        ai_status = client.get("/api/ai/status")
+        assert ai_status.status_code == 200 and ai_status.json.get("configured") is False
+        ai_empty = client.post("/api/ai/chat", json={"message": "   "})
+        assert ai_empty.status_code == 400
+        ai_chat = client.post("/api/ai/chat", json={
+            "message": "这份报告的核心结论是什么？",
+            "history": [],
+            "context": {"page": "reports", "job_id": "", "report_id": "", "artifact_id": "", "word_selection": ""},
+        })
+        assert ai_chat.status_code == 200 and ai_chat.json.get("status") == "unavailable"
+        assert "DEEPSEEK_API_KEY" in ai_chat.json.get("reason", "")
+    finally:
+        if previous_ai_key is not None:
+            os.environ["DEEPSEEK_API_KEY"] = previous_ai_key
     for page_path in ("/overview", "/generate", "/charts", "/reports"):
         page_response = client.get(page_path)
         assert page_response.status_code == 200 and "学科报告 Agent" in page_response.get_data(as_text=True)
@@ -27,6 +47,62 @@ def main():
     stage_results = bool(latest and latest.get("status") == "success" and latest.get("report") and all(node.get("result") for node in latest["stages"]))
     editor_payload = None
     artifact_rows = latest.get("artifacts", []) if latest else []
+    word_image_metadata = None
+    if stage_results and artifact_rows:
+        raw_state = json.loads((job_root() / latest["id"] / "state.json").read_text(encoding="utf-8"))
+        docx_path = Path(raw_state["report"]["docx"])
+        with zipfile.ZipFile(docx_path) as archive:
+            media_names = [name for name in archive.namelist() if name.startswith("word/media/") and name.lower().endswith(".png")]
+            media_rows = [(name, archive.read(name)) for name in media_names[:14]]
+        for _name, image_bytes in media_rows:
+            image_response = client.post(f"/api/jobs/{latest['id']}/report/word-selection-image", json={
+                "src": "data:image/png;base64," + base64.b64encode(image_bytes).decode("ascii"),
+                "width": 0,
+                "height": 0,
+            })
+            assert image_response.status_code == 200, image_response.get_json()
+            candidate = image_response.json
+            word_image_metadata = candidate
+            if candidate.get("matched_artifact"):
+                break
+        assert word_image_metadata and word_image_metadata.get("matched_artifact"), word_image_metadata
+        image_asset = client.get(word_image_metadata["url"])
+        assert image_asset.status_code == 200 and image_asset.mimetype == "image/png"
+        captured_prompt = {}
+        previous_key = os.environ.get("DEEPSEEK_API_KEY")
+        os.environ["DEEPSEEK_API_KEY"] = "test-key"
+        try:
+            def fake_chat(_settings, messages, _api_key):
+                captured_prompt["system"] = messages[0]["content"]
+                return {"model": "test-model", "choices": [{"message": {"content": "当前图表展示了 3 个榜单的口径差异。"}}]}
+
+            with patch("report_assistant._call_chat", side_effect=fake_chat):
+                grounded = client.post("/api/ai/chat", json={
+                    "message": "请结合图表解释这段文字。",
+                    "history": [],
+                    "context": {
+                        "page": "reports",
+                        "job_id": latest["id"],
+                        "report_id": latest["report"]["id"],
+                        "artifact_id": artifact_rows[0]["id"],
+                        "word_selection": "这是一段从 Word 中选中的测试文字。",
+                        "word_image": {"asset_id": word_image_metadata["asset_id"]},
+                    },
+                })
+            assert grounded.status_code == 200 and grounded.json.get("status") == "ready", grounded.json
+            assert grounded.json["context_used"]["chart"] == (artifact_rows[0].get("label") or "")
+            assert grounded.json["context_used"]["has_word_selection"] is True
+            assert grounded.json["context_used"]["word_image"] is True
+            assert grounded.json["context_used"]["word_image_match"] == word_image_metadata["matched_artifact"]["label"]
+            assert grounded.json["context_used"]["has_report"] is True
+            assert (artifact_rows[0].get("label") or "") in captured_prompt["system"]
+            assert "这是一段从 Word 中选中的测试文字" in captured_prompt["system"]
+            assert word_image_metadata["matched_artifact"]["label"] in captured_prompt["system"]
+        finally:
+            if previous_key is None:
+                os.environ.pop("DEEPSEEK_API_KEY", None)
+            else:
+                os.environ["DEEPSEEK_API_KEY"] = previous_key
     if stage_results:
         for node in latest["stages"]:
             assert not node["result"].get("preview_error")
@@ -68,6 +144,26 @@ def main():
             assert downloaded.status_code == 200 and downloaded.data.startswith(b"PK")
             assert "attachment" in downloaded.headers["Content-Disposition"]
     config = configuration()
+    office_settings = config.get("onlyoffice") if isinstance(config.get("onlyoffice"), dict) else {}
+    office_up = False
+    if office_settings.get("enabled", True) is not False:
+        try:
+            with urllib.request.urlopen(str(office_settings.get("document_server_url", "http://127.0.0.1:8088")).rstrip("/") + "/healthcheck", timeout=2) as office_response:
+                office_up = office_response.status == 200 and office_response.read().strip().lower() == b"true"
+        except Exception:
+            office_up = False
+    if office_up and stage_results:
+        office_config = client.get(f"/api/jobs/{latest['id']}/report/office/config")
+        assert office_config.status_code == 200 and office_config.json.get("available") is True
+        plugins = office_config.json["config"]["editorConfig"].get("plugins") or {}
+        assert plugins.get("autostart") == ["asc.{3E5D8F7A-6B42-4C91-9A73-5F2D8E4B1C66}"]
+        assert any("ai-sidebar-bridge-v3/config.json" in url for url in plugins.get("pluginsData") or [])
+        with urllib.request.urlopen(plugins["pluginsData"][0], timeout=5) as plugin_response:
+            assert plugin_response.status == 200 and b"AI Sidebar Selection Bridge" in plugin_response.read()
+        plugin_js_url = str(plugins["pluginsData"][0]).replace("config.json", "plugin.js")
+        with urllib.request.urlopen(plugin_js_url, timeout=5) as plugin_js_response:
+            plugin_js = plugin_js_response.read()
+            assert b"GetImageDataFromSelection" in plugin_js and b"GetSelectionType" in plugin_js
     errors = []
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel=BROWSER_CHANNEL, headless=True)
@@ -80,6 +176,30 @@ def main():
         assert page.locator(".app-page:not([hidden])").get_attribute("data-page") == "overview"
         assert page.locator(".nav-item").count() == 4
         assert page.locator(".overview-stat").count() == 4
+        assert page.locator(".workspace-header").count() == 0
+        assert page.locator("#sidebar-collapse").is_visible()
+        workspace_before = page.locator(".workspace-shell").bounding_box()["width"]
+        page.locator("#sidebar-collapse").click()
+        page.wait_for_function("document.querySelector('.app-shell').classList.contains('left-collapsed')")
+        assert page.locator("#left-sidebar").is_hidden() and page.locator("#sidebar-expand").is_visible()
+        workspace_after = page.locator(".workspace-shell").bounding_box()["width"]
+        assert workspace_after - workspace_before >= 180
+        page.screenshot(path=str(OUTPUT / "left-sidebar-collapsed.png"), full_page=False)
+        page.locator("#sidebar-expand").click()
+        page.wait_for_function("!document.querySelector('.app-shell').classList.contains('left-collapsed')")
+        assert page.locator("#left-sidebar").is_visible() and page.locator("#sidebar-expand").is_hidden()
+        assert page.locator("#ai-sidebar").is_visible()
+        assert "当前报告" in page.locator("#ai-scope").inner_text()
+        assert page.locator("#ai-sidebar").bounding_box()["width"] >= 300
+        ai_workspace_before = page.locator(".workspace-shell").bounding_box()["width"]
+        page.locator("#ai-sidebar-collapse").click()
+        page.wait_for_function("document.querySelector('.app-shell').classList.contains('ai-collapsed')")
+        assert page.locator("#ai-sidebar").is_hidden() and page.locator("#ai-sidebar-toggle").is_visible()
+        ai_workspace_after = page.locator(".workspace-shell").bounding_box()["width"]
+        assert ai_workspace_after - ai_workspace_before >= 300
+        page.locator("#ai-sidebar-toggle").click()
+        page.wait_for_function("!document.querySelector('.app-shell').classList.contains('ai-collapsed')")
+        assert page.locator("#ai-sidebar").is_visible()
         assert not page.locator("#subject").is_visible()
         page.wait_for_function("document.querySelectorAll('.sample-card').length === 3")
         page.screenshot(path=str(OUTPUT / "overview-desktop.png"), full_page=True)
@@ -104,22 +224,89 @@ def main():
             page.wait_for_url("**/charts")
             assert page.locator(".app-page[data-page='charts']").is_visible()
             assert page.locator("#artifact-explorer").is_visible()
-            assert page.locator(".artifact-item").count() == len(artifact_rows)
-            page.locator(".artifact-item").first.click()
+            assert page.locator("#artifact-select option").count() == len(artifact_rows)
+            assert page.locator(".artifact-item").count() == 0
+            if len(artifact_rows) > 1:
+                page.locator("#artifact-next").click()
+                assert page.locator("#artifact-select").input_value() == artifact_rows[1]["id"]
+                page.locator("#artifact-prev").click()
+                assert page.locator("#artifact-select").input_value() == artifact_rows[0]["id"]
             page.wait_for_function("""() => {
                 const image = document.getElementById('artifact-image');
                 return image && !image.hidden && image.complete && image.naturalWidth > 0;
             }""")
+            chart_chip = page.locator(".ai-context-chip[data-kind='chart']")
+            chart_chip.wait_for(state="visible")
+            assert (artifact_rows[0].get("label") or artifact_rows[0]["id"]) in chart_chip.inner_text()
             page.screenshot(path=str(OUTPUT / "charts-desktop.png"), full_page=True)
 
-        page.locator(".nav-item[data-route='reports']").click()
-        page.wait_for_url("**/reports")
-        assert page.locator(".app-page[data-page='reports']").is_visible()
-        page.locator("#preview").wait_for(state="visible")
-        page.wait_for_function("!document.getElementById('preview').disabled && document.querySelectorAll('.sample-card').length === 3")
         if stage_results:
-            page.locator("#edit-docx").click()
-            page.wait_for_function("document.querySelectorAll('#editor-blocks textarea.doc-text').length > 10")
+            # Sidebar entry opens the editor; every subsequent selection syncs automatically.
+            page.locator("#ai-word-open").click()
+            page.wait_for_url("**/reports")
+            page.wait_for_function("!document.getElementById('office-workspace').hidden || !document.getElementById('editor-dialog').hidden", timeout=30000)
+            assert page.locator("#ai-word-open").is_hidden() and page.locator("#ai-word-sync-status").is_visible()
+            assert page.locator("#office-capture-selection").count() == 0 and page.locator("#editor-capture-selection").count() == 0
+            if office_up:
+                page.wait_for_function("document.getElementById('office-status').innerText.includes('已就绪') || document.getElementById('office-status').innerText.includes('错误') || document.getElementById('office-status').innerText.includes('无法')", timeout=60000)
+                assert "已就绪" in page.locator("#office-status").inner_text(), page.locator("#office-status").inner_text()
+                assert page.locator(".office-workspace .auto-sync-pill").is_visible()
+                assert page.locator("#office-workspace").is_visible() and page.locator("#review").is_hidden()
+                assert page.locator("#office-workspace iframe").count() >= 1
+                office_box = page.locator("#office-workspace").bounding_box()
+                sidebar_box = page.locator("#ai-sidebar").bounding_box()
+                assert office_box["height"] >= page.viewport_size["height"] - 30
+                assert page.locator(".workspace-footer").is_hidden()
+                assert office_box["x"] + office_box["width"] <= sidebar_box["x"] + 1
+                for _ in range(20):
+                    if any("ai-sidebar-bridge-v3/index.html" in frame.url for frame in page.frames):
+                        break
+                    page.wait_for_timeout(250)
+                assert any("ai-sidebar-bridge-v3/index.html" in frame.url for frame in page.frames), [frame.url for frame in page.frames]
+                editor_frame = next(frame for frame in page.frames if "documenteditor/main/index.html" in frame.url)
+                editor_frame.locator("#id_viewer_overlay").click(position={"x": 320, "y": 90})
+                page.keyboard.press("Control+A")
+                word_chip = page.locator(".ai-context-chip[data-kind='word']")
+                word_chip.wait_for(state="visible", timeout=10000)
+                assert "OnlyOffice 选区" in word_chip.inner_text()
+                first_word_text = word_chip.inner_text()
+                editor_frame.locator("#id_viewer_overlay").click(position={"x": 320, "y": 145})
+                page.keyboard.press("Control+Home")
+                page.keyboard.down("Shift")
+                for _ in range(12):
+                    page.keyboard.press("ArrowRight")
+                page.keyboard.up("Shift")
+                page.wait_for_function("old => document.querySelector(\".ai-context-chip[data-kind='word']\")?.innerText !== old", arg=first_word_text, timeout=10000)
+                assert "OnlyOffice 选区" in word_chip.inner_text()
+
+                page.evaluate("meta => setAiWordImageContext(meta, 'OnlyOffice')", word_image_metadata)
+                image_chip = page.locator(".ai-context-chip[data-word-type='image']")
+                image_chip.wait_for(state="visible", timeout=5000)
+                assert word_image_metadata["matched_artifact"]["label"] in image_chip.inner_text()
+                page.wait_for_function("() => {const img = document.querySelector('.ai-context-chip-thumb'); return img && img.complete && img.naturalWidth > 0;}")
+                assert "解释这张 Word 图片" in page.locator("#ai-suggestions").inner_text()
+
+                page.route("**/api/ai/chat", lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body=json.dumps({"status": "unavailable", "reason": "AI 助手尚未配置模型 Key（环境变量 DEEPSEEK_API_KEY）。配置后重启工作台即可使用。"}, ensure_ascii=False),
+                ))
+                page.locator("#ai-input").fill("这张图的核心结论是什么？")
+                page.locator("#ai-send").click()
+                page.wait_for_function("document.querySelector('.ai-message.assistant .ai-message-body')?.innerText.includes('尚未配置模型 Key')")
+                assert "这张图的核心结论是什么" in page.locator(".ai-message.user .ai-message-body").last.inner_text()
+                page.unroute("**/api/ai/chat")
+                page.screenshot(path=str(OUTPUT / "onlyoffice-editor.png"))
+                page.locator("#office-close").click()
+                page.wait_for_function("document.getElementById('office-workspace').hidden && !document.getElementById('review').hidden")
+                page.evaluate("openDocumentEditor()")
+                page.wait_for_function("!document.getElementById('editor-dialog').hidden")
+                page.wait_for_function("document.querySelectorAll('#editor-blocks textarea.doc-text').length > 10")
+                assert page.locator("#editor-dialog").bounding_box()["height"] >= page.viewport_size["height"] - 30
+                assert page.locator(".inline-editor .auto-sync-pill").is_visible()
+            else:
+                page.wait_for_function("!document.getElementById('editor-dialog').hidden")
+                page.wait_for_function("document.querySelectorAll('#editor-blocks textarea.doc-text').length > 10")
             assert page.locator("#editor-blocks table").count() == editor_payload["stats"]["tables"]
             assert page.locator("#editor-block-summary").inner_text().find(str(editor_payload["stats"]["inline_shapes"])) >= 0
             page.wait_for_function("""() => {
@@ -129,8 +316,29 @@ def main():
             assert page.locator("#editor-page-indicator").inner_text() == f"1 / {editor_payload['page_count']}"
             page.locator("#editor-next").click()
             assert page.locator("#editor-page-indicator").inner_text() == f"2 / {editor_payload['page_count']}"
+            page.evaluate("""() => {
+                const area = Array.from(document.querySelectorAll('#editor-blocks textarea.doc-text')).find(item => !item.readOnly && item.value.length > 12);
+                area.focus(); area.setSelectionRange(0, Math.min(12, area.value.length));
+                area.dispatchEvent(new Event('mouseup', {bubbles: true}));
+            }""")
+            page.locator(".ai-context-chip[data-kind='word']").wait_for(state="visible", timeout=8000)
+            assert "Word 选区" in page.locator(".ai-context-chip[data-kind='word']").inner_text()
+            fallback_first_text = page.locator(".ai-context-chip[data-kind='word']").inner_text()
+            page.evaluate("""() => {
+                const area = Array.from(document.querySelectorAll('#editor-blocks textarea.doc-text')).find(item => !item.readOnly && item.value.length > 12);
+                area.focus(); area.setSelectionRange(0, 6);
+                area.dispatchEvent(new Event('mouseup', {bubbles: true}));
+            }""")
+            page.wait_for_function("old => document.querySelector(\".ai-context-chip[data-kind='word']\")?.innerText !== old", arg=fallback_first_text, timeout=5000)
             page.screenshot(path=str(OUTPUT / "word-editor.png"))
             page.locator("#close-editor").click()
+            page.wait_for_function("document.getElementById('editor-dialog').hidden && !document.getElementById('review').hidden")
+        else:
+            page.locator(".nav-item[data-route='reports']").click()
+            page.wait_for_url("**/reports")
+        assert page.locator(".app-page[data-page='reports']").is_visible()
+        page.locator("#preview").wait_for(state="visible")
+        page.wait_for_function("!document.getElementById('preview').disabled && document.querySelectorAll('.sample-card').length === 3")
         page.screenshot(path=str(OUTPUT / "reports-desktop.png"), full_page=True)
         page.locator("#preview").click()
         page.wait_for_function("document.getElementById('page-image').complete && document.getElementById('page-image').naturalWidth > 0")
@@ -149,12 +357,27 @@ def main():
         page.goto(f"{base}/charts", wait_until="networkidle")
         page.wait_for_function("document.querySelector('.app-page:not([hidden])').dataset.page === 'charts'")
         if stage_results:
-            page.wait_for_function("document.querySelectorAll('.artifact-item').length > 0")
+            page.wait_for_function("document.querySelectorAll('#artifact-select option').length > 0")
+        page.goto(f"{base}/overview", wait_until="networkidle")
+        page.wait_for_function("document.querySelector('.app-page:not([hidden])').dataset.page === 'overview'")
+        page.locator("#ai-grab-chart").click()
+        page.wait_for_url("**/charts")
+        page.wait_for_function("document.querySelector('.app-page:not([hidden])').dataset.page === 'charts'")
+        if stage_results:
+            page.locator(".ai-context-chip[data-kind='chart']").wait_for(state="visible")
         page.goto(f"{base}/overview", wait_until="networkidle")
         page.wait_for_function("document.querySelector('.app-page:not([hidden])').dataset.page === 'overview'")
 
         page.set_viewport_size({"width": 390, "height": 844})
         page.wait_for_function("document.getElementById('report-count').textContent !== '—'")
+        page.locator("#ai-sidebar").wait_for(state="hidden", timeout=3000)
+        page.locator("#ai-sidebar-toggle").click()
+        page.locator("#ai-sidebar").wait_for(state="visible")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.locator("#ai-grab-chart").click()
+        page.wait_for_url("**/charts")
+        page.locator("#ai-sidebar").wait_for(state="hidden", timeout=3000)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         for route in ("overview", "generate", "charts", "reports"):
             page.locator(f".nav-item[data-route='{route}']").click()
             page.wait_for_function(f"document.querySelector('.app-page:not([hidden])').dataset.page === '{route}'")
@@ -173,8 +396,12 @@ def main():
                                               "subject_count": len(bootstrap["subjects"]), "browser_errors": errors, "stage_results_checked": bool(stage_results),
                                               "checks": ["six_esi_bindings", "excluded_two_esi_topics", "input_validation", "cross_origin_guard",
                                                          "random_sampling_and_exclusion", "download_bytes", "real_page_preview", "page_and_chart_navigation",
-                                                         "per_artifact_nodes", "artifact_preview", "word_editor_true_pagination",
-                                                         "multi_page_navigation", "deep_links", "mobile_width"]})
+                                                         "per_artifact_nodes", "artifact_preview", "multi_page_navigation", "deep_links",
+                                                         "onlyoffice_available" if office_up else "onlyoffice_fallback",
+                                                         "unified_ai_sidebar", "sidebar_direct_flow", "chart_ai_context", "word_selection_bridge", "ai_chat_api",
+                                                         "automatic_selection_no_buttons", "word_selection_live_refresh", "word_image_reference", "editor_full_height",
+                                                         "left_sidebar_collapse", "ai_sidebar_collapse", "artifact_selector", "no_top_header",
+                                                         "word_editor_true_pagination", "mobile_width"]})
     print(json.dumps({"status": "pass", "output": str(OUTPUT)}, ensure_ascii=True))
 
 

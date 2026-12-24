@@ -3,12 +3,21 @@ from __future__ import annotations
 
 import copy
 import ctypes
+import base64
+import hashlib
+import io
+import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import threading
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
+import zipfile
 from pathlib import Path
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
@@ -17,9 +26,13 @@ from demo_artifacts import analyze_artifact, artifact_preview_path, public_artif
 from demo_catalog import catalog, public_report, report_record, sample_reports, subjects
 from demo_document_editor import apply_document_edits, document_payload
 from demo_runtime import PROJECT_DIR, configuration, job_root, now, read_json, write_json
+from report_assistant import answer_report_question, assistant_status
 
 FRONTEND = PROJECT_DIR / "frontend/demo"
 AUTO_OPEN_BROWSER = os.environ.get("REPORT_DEMO_OPEN_BROWSER", "0") == "1"
+OFFICE_AI_PLUGIN_GUID = "asc.{3E5D8F7A-6B42-4C91-9A73-5F2D8E4B1C66}"
+OFFICE_AI_PLUGIN_DIR = "ai-sidebar-bridge-v3"
+OFFICE_AI_PLUGIN_PATH = f"sdkjs-plugins/{OFFICE_AI_PLUGIN_DIR}/config.json"
 
 
 def process_alive(pid: int) -> bool:
@@ -126,6 +139,86 @@ def public_job(state: dict) -> dict:
     return result
 
 
+def _decode_selection_image(src: str, max_bytes: int = 8 * 1024 * 1024) -> tuple[bytes, str]:
+    match = re.match(r"^data:image/(png|jpe?g);base64,(.+)$", str(src or "").strip(), re.S | re.I)
+    if not match:
+        raise ValueError("图片选区数据格式不正确。")
+    try:
+        data = base64.b64decode(match.group(2), validate=True)
+    except Exception as error:
+        raise ValueError("图片选区数据无法解码。") from error
+    if not data or len(data) > max_bytes:
+        raise ValueError("图片选区为空或超过 8MB 限制。")
+    mime = "image/png" if match.group(1).lower() == "png" else "image/jpeg"
+    return data, mime
+
+
+def _image_fingerprint(data: bytes) -> dict | None:
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as image:
+            width, height = image.size
+            gray = image.convert("L").resize((9, 8))
+            pixels = list(gray.getdata())
+    except Exception:
+        return None
+    bits = 0
+    position = 0
+    for row in range(8):
+        for column in range(8):
+            if pixels[row * 9 + column] > pixels[row * 9 + column + 1]:
+                bits |= 1 << position
+            position += 1
+    return {"width": width, "height": height, "aspect": width / max(height, 1), "dhash": bits}
+
+
+def _matched_artifact_image(identifier: str, state: dict, data: bytes) -> dict | None:
+    try:
+        artifacts = public_artifacts(identifier, state)
+    except Exception:
+        return None
+    digest = hashlib.sha256(data).hexdigest()
+    selected_fp = _image_fingerprint(data)
+    candidates: list[tuple[int, dict, str]] = []
+    for item in artifacts:
+        if item.get("status") != "generated" or not item.get("preview_url"):
+            continue
+        try:
+            preview_path = artifact_preview_path(identifier, state, item["id"])
+            preview_bytes = preview_path.read_bytes()
+        except Exception:
+            continue
+        if hashlib.sha256(preview_bytes).hexdigest() == digest:
+            return {
+                "id": item.get("id"),
+                "label": item.get("label") or item.get("id"),
+                "artifact_type": item.get("artifact_type") or "chart",
+                "match_method": "exact_sha256",
+                "match_distance": 0,
+            }
+        if not selected_fp:
+            continue
+        preview_fp = _image_fingerprint(preview_bytes)
+        if not preview_fp:
+            continue
+        aspect_gap = abs(selected_fp["aspect"] - preview_fp["aspect"]) / max(selected_fp["aspect"], preview_fp["aspect"], 1e-6)
+        if aspect_gap > 0.18:
+            continue
+        distance = int(selected_fp["dhash"] ^ preview_fp["dhash"]).bit_count()
+        candidates.append((distance, item, "perceptual_dhash"))
+    if candidates:
+        distance, item, method = min(candidates, key=lambda row: row[0])
+        if distance <= 10:
+            return {
+                "id": item.get("id"),
+                "label": item.get("label") or item.get("id"),
+                "artifact_type": item.get("artifact_type") or "chart",
+                "match_method": method,
+                "match_distance": distance,
+            }
+    return None
+
+
 def create_app() -> Flask:
     app = Flask(__name__, static_folder=None)
     app.json.ensure_ascii = False
@@ -146,6 +239,8 @@ def create_app() -> Flask:
 
     @app.before_request
     def local_origin():
+        if request.path.startswith("/api/office/callback/"):
+            return None
         if request.method == "POST":
             origin = request.headers.get("Origin")
             if origin and origin != request.host_url.rstrip("/"):
@@ -188,6 +283,47 @@ def create_app() -> Flask:
     @app.get("/api/health")
     def health():
         return jsonify(app_id="subject-report-demo", version=2)
+
+    @app.get("/api/ai/status")
+    def ai_status():
+        return jsonify(assistant_status())
+
+    @app.post("/api/ai/chat")
+    def ai_chat():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="请求格式不正确。"), 400
+        message = body.get("message")
+        if not isinstance(message, str) or not message.strip():
+            return jsonify(error="问题不能为空。"), 400
+        if len(message) > 4000:
+            return jsonify(error="问题过长，请控制在 4000 字以内。"), 400
+        history = body.get("history") if isinstance(body.get("history"), list) else []
+        context = body.get("context") if isinstance(body.get("context"), dict) else {}
+        job_id = str(context.get("job_id") or "").strip()
+        state = jobs.read(job_id) if job_id else {}
+        if job_id and not state:
+            return jsonify(error="当前报告任务不存在。"), 404
+        report_id = str(context.get("report_id") or "").strip()
+        selected_report = next((row for row in reports() if row["id"] == report_id), None) if report_id else None
+        if report_id and not selected_report:
+            return jsonify(error="当前报告不存在。"), 404
+        if selected_report and not state:
+            state = {
+                "id": "",
+                "university": config["university"],
+                "subject": {"code": selected_report.get("code", ""), "name": selected_report.get("name", "")},
+                "report": selected_report,
+            }
+        result = answer_report_question(
+            message,
+            history,
+            context,
+            state,
+            job_id,
+            selected_report=selected_report,
+        )
+        return jsonify(result)
 
     @app.get("/api/reports")
     def report_list():
@@ -295,6 +431,60 @@ def create_app() -> Flask:
             return jsonify(error=f"AI 解读失败：{error}"), 502
         return jsonify(analysis=analysis, job=public_job(jobs.read(identifier)))
 
+    @app.post("/api/jobs/<identifier>/report/word-selection-image")
+    def report_word_selection_image(identifier):
+        state, _report, _docx_path = current_editor_job(identifier)
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not isinstance(body.get("src"), str):
+            return jsonify(error="图片选区格式不正确。"), 400
+        try:
+            data, mime = _decode_selection_image(body["src"])
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+        digest = hashlib.sha256(data).hexdigest()
+        selection_root = (job_root() / identifier / "word_selections").resolve()
+        selection_root.mkdir(parents=True, exist_ok=True)
+        metadata_path = selection_root / f"{digest}.json"
+        cached = read_json(metadata_path, default={})
+        if not cached or not (selection_root / str(cached.get("filename") or "")).is_file():
+            fingerprint = _image_fingerprint(data) or {}
+            extension = ".png" if mime == "image/png" else ".jpg"
+            filename = f"{digest}{extension}"
+            (selection_root / filename).write_bytes(data)
+            matched = _matched_artifact_image(identifier, state, data)
+            cached = {
+                "asset_id": digest,
+                "filename": filename,
+                "mime": mime,
+                "width": int(fingerprint.get("width") or 0),
+                "height": int(fingerprint.get("height") or 0),
+                "created_at": now(),
+                "matched_artifact": matched,
+            }
+            write_json(metadata_path, cached)
+        return jsonify(
+            kind="image",
+            asset_id=digest,
+            url=f"/api/jobs/{identifier}/word-selections/{digest}",
+            width=cached.get("width") or 0,
+            height=cached.get("height") or 0,
+            matched_artifact=cached.get("matched_artifact"),
+        )
+
+    @app.get("/api/jobs/<identifier>/word-selections/<asset_id>")
+    def word_selection_asset(identifier, asset_id):
+        if not re.fullmatch(r"[0-9a-f]{64}", str(asset_id or "")) or not re.fullmatch(r"[0-9a-f]{32}", str(identifier or "")):
+            abort(404)
+        selection_root = (job_root() / identifier / "word_selections").resolve()
+        metadata = read_json(selection_root / f"{asset_id}.json", default={})
+        filename = str((metadata or {}).get("filename") or "")
+        if not filename:
+            abort(404)
+        path = (selection_root / filename).resolve()
+        if not path.is_relative_to(selection_root) or not path.is_file():
+            abort(404)
+        return send_file(path, mimetype=metadata.get("mime") or "image/png")
+
     def report_page_urls(report: dict) -> list[str]:
         return [f"/api/files/{report['id']}/page/{index}" for index in range(len(report.get("pages") or []))]
 
@@ -311,6 +501,124 @@ def create_app() -> Flask:
         if not docx_path.is_relative_to(root) or not docx_path.is_file():
             abort(404)
         return state, report, docx_path
+
+    office_settings = config.get("onlyoffice") if isinstance(config.get("onlyoffice"), dict) else {}
+    office_enabled = office_settings.get("enabled", True) is not False
+    office_docs_url = str(office_settings.get("document_server_url") or "http://127.0.0.1:8088").rstrip("/")
+    office_container_base = str(office_settings.get("container_host_base") or "http://host.docker.internal:8776").rstrip("/")
+    office_health_path = str(office_settings.get("health_path") or "/healthcheck")
+    office_command_path = str(office_settings.get("command_path") or "/coauthoring/CommandService.ashx")
+    office_http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def office_health() -> tuple[bool, str]:
+        if not office_enabled:
+            return False, "OnlyOffice 在配置中未启用。"
+        try:
+            with office_http.open(office_docs_url + office_health_path, timeout=3) as response:
+                body = response.read(128).decode("utf-8", errors="ignore").strip().lower()
+                if response.status == 200 and body == "true":
+                    return True, ""
+                return False, f"OnlyOffice 健康检查返回 {response.status}: {body[:80]}"
+        except Exception as error:
+            return False, f"OnlyOffice 文档服务不可用：{error}"
+
+    def office_session_paths(identifier: str, session_id: str) -> tuple[Path, Path]:
+        if not re.fullmatch(r"[0-9a-f]{32}", str(identifier or "")) or not re.fullmatch(r"[0-9a-f]{32}", str(session_id or "")):
+            abort(404)
+        root = (job_root() / identifier / "office_sessions").resolve()
+        directory = (root / session_id).resolve()
+        if not directory.is_relative_to(root):
+            abort(404)
+        return directory, directory / "meta.json"
+
+    def office_download(url: str) -> bytes:
+        parsed = urllib.parse.urlsplit(url)
+        docs = urllib.parse.urlsplit(office_docs_url)
+        candidates = [url]
+        if parsed.netloc and parsed.netloc != docs.netloc:
+            candidates.append(urllib.parse.urlunsplit((docs.scheme, docs.netloc, parsed.path, parsed.query, parsed.fragment)))
+        last_error: Exception | None = None
+        for candidate in dict.fromkeys(candidates):
+            try:
+                with office_http.open(candidate, timeout=90) as response:
+                    return response.read()
+            except Exception as error:
+                last_error = error
+        raise RuntimeError(f"下载 OnlyOffice 保存结果失败：{last_error}")
+
+    def receive_onlyoffice_document(identifier: str, session_id: str, body: dict) -> None:
+        session_dir, meta_path = office_session_paths(identifier, session_id)
+        meta = read_json(meta_path, default={})
+        if not isinstance(meta, dict) or not meta:
+            raise LookupError("office session not found")
+        status = body.get("status")
+        if meta.get("ignore_final_callbacks") and status in {2, 6}:
+            return
+        if status in {3, 7}:
+            meta["last_error"] = {"at": now(), "status": status, "message": "OnlyOffice 保存错误"}
+            write_json(meta_path, meta)
+            return
+        url = str(body.get("url") or "").strip()
+        if not url:
+            meta["last_save"] = {"at": now(), "changed": False, "status": status}
+            write_json(meta_path, meta)
+            return
+        data = office_download(url)
+        incoming_hash = hashlib.sha256(data).hexdigest()
+        if meta.get("last_uploaded_hash") == incoming_hash:
+            return
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                if "word/document.xml" not in archive.namelist():
+                    raise ValueError("returned file is not a DOCX")
+        except Exception as error:
+            meta["last_error"] = {"at": now(), "status": status, "message": str(error)}
+            write_json(meta_path, meta)
+            raise
+        with jobs.lock:
+            state = jobs.read(identifier)
+            report = (state or {}).get("report") or {}
+            if not report or not report.get("docx"):
+                raise LookupError("report not found")
+            current_docx = Path(report["docx"]).resolve()
+            if current_docx.is_file() and hashlib.sha256(current_docx.read_bytes()).hexdigest() == hashlib.sha256(data).hexdigest():
+                meta["last_save"] = {"at": now(), "changed": False, "status": status}
+                write_json(meta_path, meta)
+                return
+            version = int(state.get("document_version") or 0) + 1
+            versions_dir = current_docx.parent if current_docx.parent.name == "versions" else current_docx.parent / "document_editor" / "versions"
+            versions_dir.mkdir(parents=True, exist_ok=True)
+            base_stem = re.sub(r"_edited_v\d+$", "", current_docx.stem)
+            target = versions_dir / f"{base_stem}_edited_v{version}.docx"
+            while target.exists():
+                version += 1
+                target = versions_dir / f"{base_stem}_edited_v{version}.docx"
+            temporary = session_dir / "received.docx"
+            temporary.write_bytes(data)
+            os.replace(temporary, target)
+            import report_fonts
+            font_result = report_fonts.normalize_docx_fonts(target)
+            if font_result.get("status") != "ok":
+                raise RuntimeError(f"OnlyOffice 返回文档的字体规范写入失败：{font_result.get('status')}")
+            fast_report = copy.deepcopy(report)
+            fast_report["docx"] = str(target)
+            fast_report["qa_status"] = "updating"
+            state["document_version"] = version
+            state["report"] = fast_report
+            state["editor_finalize"] = {"version": version, "status": "updating", "started_at": now(), "source": "onlyoffice"}
+            state["updated_at"] = now()
+            write_json(job_root() / identifier / "state.json", state)
+            meta["last_save"] = {"at": now(), "changed": True, "version": version, "status": status}
+            meta["last_uploaded_hash"] = incoming_hash
+            write_json(meta_path, meta)
+            run_dir = Path(fast_report.get("run_dir")) if fast_report.get("run_dir") else None
+            worker = threading.Thread(
+                target=finalize_editor_version,
+                args=(identifier, version, target, state["subject"]["code"], state["subject"]["name"], run_dir),
+                daemon=True,
+                name=f"office-finalize-{identifier[:8]}-v{version}",
+            )
+            worker.start()
 
     def finalize_editor_version(job_id: str, version: int, target: Path, code: str, name: str, run_dir: Path | None):
         state_path = job_root() / job_id / "state.json"
@@ -426,6 +734,151 @@ def create_app() -> Flask:
                 return jsonify(error=str(error)), 400
             except Exception as error:
                 return jsonify(error=f"保存失败：{error}"), 500
+
+    @app.get("/api/jobs/<identifier>/report/office/config")
+    def report_office_config(identifier):
+        state, report, docx_path = current_editor_job(identifier)
+        if not report:
+            return jsonify(error="报告尚未生成，暂时不能编辑。"), 409
+        available, reason = office_health()
+        if not available:
+            return jsonify(available=False, reason=reason)
+        job_id = identifier
+        session_id = secrets.token_hex(16)
+        session_dir = (job_root() / job_id / "office_sessions" / session_id).resolve()
+        session_dir.mkdir(parents=True, exist_ok=True)
+        draft_path = session_dir / "document.docx"
+        shutil.copy2(docx_path, draft_path)
+        version = int(state.get("document_version") or 0)
+        key = f"wt-{job_id[:10]}-{version}-{secrets.token_hex(4)}"
+        meta = {
+            "session_id": session_id,
+            "job_id": job_id,
+            "key": key,
+            "version": version,
+            "source_docx": str(docx_path),
+            "created_at": now(),
+            "file_name": docx_path.name,
+            "last_save": None,
+        }
+        write_json(session_dir / "meta.json", meta)
+        sessions_root = job_root() / job_id / "office_sessions"
+        old_sessions = sorted((path for path in sessions_root.iterdir() if path.is_dir()), key=lambda path: path.stat().st_mtime, reverse=True)
+        for old in old_sessions[12:]:
+            shutil.rmtree(old, ignore_errors=True)
+        config_payload = {
+            "document": {
+                "fileType": "docx",
+                "key": key,
+                "title": docx_path.name,
+                "url": f"{office_container_base}/api/office/files/{job_id}/{session_id}",
+                "permissions": {"edit": True, "download": True, "print": True, "review": False, "comment": False},
+            },
+            "documentType": "word",
+            "editorConfig": {
+                "callbackUrl": f"{office_container_base}/api/office/callback/{job_id}/{session_id}",
+                "lang": "zh-CN",
+                "mode": "edit",
+                "user": {"id": "local-user", "name": "本地用户"},
+                "customization": {
+                    "autosave": True,
+                    "forcesave": True,
+                    "compactHeader": True,
+                    "compactToolbar": False,
+                    "hideRightMenu": True,
+                    "uiTheme": "theme-light",
+                },
+                "plugins": {
+                    "autostart": [OFFICE_AI_PLUGIN_GUID],
+                    "pluginsData": [f"{office_docs_url}/{OFFICE_AI_PLUGIN_PATH}"],
+                },
+            },
+            "width": "100%",
+            "height": "100%",
+        }
+        return jsonify(
+            available=True,
+            api_js=f"{office_docs_url}/web-apps/apps/api/documents/api.js",
+            config=config_payload,
+            session_id=session_id,
+            key=key,
+            version=version,
+        )
+
+    @app.get("/api/office/files/<identifier>/<session_id>")
+    def office_file(identifier, session_id):
+        session_dir, meta_path = office_session_paths(identifier, session_id)
+        if not meta_path.is_file() or not (session_dir / "document.docx").is_file():
+            abort(404)
+        return send_file(session_dir / "document.docx", as_attachment=False, mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
+    @app.post("/api/office/callback/<identifier>/<session_id>")
+    def office_callback(identifier, session_id):
+        session_dir, meta_path = office_session_paths(identifier, session_id)
+        if not meta_path.is_file():
+            abort(404)
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error=1), 400
+        try:
+            with (session_dir / "callbacks.jsonl").open("a", encoding="utf-8") as handle:
+                safe = {key: body.get(key) for key in ("status", "key", "changesurl", "forcesavetype") if key in body}
+                safe["has_url"] = bool(body.get("url"))
+                handle.write(json.dumps(safe, ensure_ascii=False) + "\n")
+            if body.get("status") in {2, 6}:
+                receive_onlyoffice_document(identifier, session_id, body)
+            elif body.get("status") in {3, 7}:
+                receive_onlyoffice_document(identifier, session_id, body)
+            return jsonify(error=0)
+        except Exception as error:
+            return jsonify(error=1, message=str(error)), 500
+
+    @app.post("/api/jobs/<identifier>/report/office/forcesave")
+    def report_office_forcesave(identifier):
+        body = request.get_json(silent=True) or {}
+        session_id = str(body.get("session_id") or "")
+        _session_dir, meta_path = office_session_paths(identifier, session_id)
+        meta = read_json(meta_path, default={})
+        key = str((meta or {}).get("key") or "")
+        if not key:
+            return jsonify(error="OnlyOffice 编辑会话不存在。"), 404
+        request_payload = json.dumps({"c": "forcesave", "key": key}).encode("utf-8")
+        request_obj = urllib.request.Request(
+            office_docs_url + office_command_path,
+            data=request_payload,
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        try:
+            with office_http.open(request_obj, timeout=15) as response:
+                command_result = json.loads(response.read().decode("utf-8", errors="ignore") or "{}")
+        except Exception as error:
+            return jsonify(error=f"OnlyOffice 保存命令失败：{error}"), 502
+        return jsonify(ok=True, command=command_result)
+
+    @app.get("/api/jobs/<identifier>/report/office/session/<session_id>")
+    def report_office_session(identifier, session_id):
+        _session_dir, meta_path = office_session_paths(identifier, session_id)
+        meta = read_json(meta_path, default={})
+        if not meta:
+            abort(404)
+        return jsonify(
+            session_id=session_id,
+            key=meta.get("key"),
+            version=meta.get("version"),
+            last_save=meta.get("last_save"),
+            last_error=meta.get("last_error"),
+        )
+
+    @app.post("/api/jobs/<identifier>/report/office/session/<session_id>/finish")
+    def report_office_finish(identifier, session_id):
+        _session_dir, meta_path = office_session_paths(identifier, session_id)
+        meta = read_json(meta_path, default={})
+        if not meta:
+            abort(404)
+        meta["ignore_final_callbacks"] = True
+        write_json(meta_path, meta)
+        return jsonify(ok=True)
 
     app.extensions["demo_jobs"] = jobs
     return app

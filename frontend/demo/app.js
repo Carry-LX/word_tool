@@ -1,10 +1,12 @@
 'use strict';
 const $ = id => document.getElementById(id);
+const LEFT_SIDEBAR_KEY = 'word-tool-left-sidebar-collapsed';
+const AI_SIDEBAR_KEY = 'word-tool-ai-sidebar-collapsed';
 const PAGE_META = {
   overview: {kicker: 'AGENT 工作台', title: '总览', description: '查看 Agent 状态、最近任务和各工作模块的入口。'},
   generate: {kicker: 'AGENT / RUN', title: '任务运行', description: '选择学科，启动任务并观察六个阶段的执行过程。'},
-  charts: {kicker: 'AGENT / ARTIFACTS', title: '图表解析', description: '逐图查看真实数据、图表看点，并按需触发 AI 解读。'},
-  reports: {kicker: 'AGENT / REPORTS', title: '报告审阅', description: '审阅完整分页、下载 Word、在线编辑并重新导出。'},
+  charts: {kicker: 'AGENT / ARTIFACTS', title: '图表解析', description: '逐图查看真实数据与看点，并在右侧 AI 助手继续追问。'},
+  reports: {kicker: 'AGENT / REPORTS', title: '报告审阅', description: '审阅完整分页、在线修改 Word，并选中文字交给右侧 AI 助手。'},
 };
 let activePage = 'overview';
 let bootstrap, job = null, timer = null, current = null, samples = [], viewed = null, viewMode = 'pages', pageIndex = 0;
@@ -12,6 +14,10 @@ let generation = 0;
 let followStage = true, selectedStage = null, resultKey = '', resultImageId = null;
 let artifacts = [], selectedArtifactId = null, artifactListKey = '', lastArtifactCount = 0, artifactAiLoading = null;
 let editorDoc = null, editorOriginal = new Map(), editorDirty = false, editorPages = [], editorPageIndex = 0, editorFinalizeToken = 0;
+let officeEditor = null, officeSessionId = null, officePollToken = 0, officeScriptPromise = null;
+let aiMessages = [], aiPending = false, fallbackWordSelection = '', officePluginReady = false;
+let aiContext = {chartId: null, chartLabel: '', wordKind: '', wordText: '', wordSource: '', wordAssetId: '', wordImageUrl: '', wordWidth: 0, wordHeight: 0, wordMatchedArtifactId: '', wordMatchedLabel: ''};
+let lastOfficeSelectionKey = '', pendingOfficeSelectionKey = '', officeImageCache = new Map();
 
 async function api(path, body) {
   const response = await fetch(path, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
@@ -24,13 +30,357 @@ async function api(path, body) {
 }
 function notice(message) { $('notice').hidden = !message; $('notice').textContent = message || ''; }
 function element(tag, className, text) { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; }
+function updateAiScope() {
+  const scope = $('ai-scope'); if (!scope) return;
+  const report = current || job?.report || bootstrap?.latest_job?.report;
+  if (report) scope.textContent = `当前报告：${report.name || report.code}`;
+  else if (job?.subject?.name) scope.textContent = `当前任务：${job.subject.name}`;
+  else scope.textContent = '当前未选择报告，默认基于工作台上下文。';
+  scope.title = scope.textContent;
+}
+function resetAiContext() {
+  aiContext = {chartId: null, chartLabel: '', wordKind: '', wordText: '', wordSource: '', wordAssetId: '', wordImageUrl: '', wordWidth: 0, wordHeight: 0, wordMatchedArtifactId: '', wordMatchedLabel: ''};
+  lastOfficeSelectionKey = ''; pendingOfficeSelectionKey = ''; officeImageCache = new Map();
+  fallbackWordSelection = '';
+  renderAiContext();
+}
+function setAiChartContext(item) {
+  if (!item || item.status !== 'generated') return;
+  const label = item.label || item.id || '当前图表';
+  if (aiContext.chartId === item.id && aiContext.chartLabel === label) return;
+  aiContext.chartId = item.id;
+  aiContext.chartLabel = label;
+  renderAiContext();
+}
+function setAiWordContext(text, source) {
+  const cleaned = String(text || '').trim();
+  if (!cleaned) return false;
+  aiContext.wordKind = 'text';
+  aiContext.wordText = cleaned;
+  aiContext.wordSource = source || 'Word';
+  aiContext.wordAssetId = ''; aiContext.wordImageUrl = ''; aiContext.wordWidth = 0; aiContext.wordHeight = 0;
+  aiContext.wordMatchedArtifactId = ''; aiContext.wordMatchedLabel = '';
+  renderAiContext();
+  return true;
+}
+function clearWordAiContext() {
+  aiContext.wordKind = ''; aiContext.wordText = ''; aiContext.wordSource = '';
+  aiContext.wordAssetId = ''; aiContext.wordImageUrl = ''; aiContext.wordWidth = 0; aiContext.wordHeight = 0;
+  aiContext.wordMatchedArtifactId = ''; aiContext.wordMatchedLabel = '';
+}
+function hasWordAiContext() {
+  return aiContext.wordKind === 'image' ? !!aiContext.wordAssetId : !!aiContext.wordText;
+}
+function setAiWordImageContext(metadata, source) {
+  if (!metadata || !metadata.asset_id) return false;
+  const matched = metadata.matched_artifact || {};
+  clearWordAiContext();
+  aiContext.wordKind = 'image';
+  aiContext.wordSource = source || 'OnlyOffice';
+  aiContext.wordAssetId = metadata.asset_id;
+  aiContext.wordImageUrl = metadata.url || `/api/jobs/${job?.id || ''}/word-selections/${metadata.asset_id}`;
+  aiContext.wordWidth = Number(metadata.width || 0) || 0;
+  aiContext.wordHeight = Number(metadata.height || 0) || 0;
+  aiContext.wordMatchedArtifactId = matched.id || '';
+  aiContext.wordMatchedLabel = matched.label || '';
+  renderAiContext();
+  return true;
+}
+function aiContextChip(kind, label, preview, options = {}) {
+  const chip = element('div', 'ai-context-chip'); chip.dataset.kind = kind;
+  if (options.wordType) chip.dataset.wordType = options.wordType;
+  const mark = element('span', 'ai-context-chip-mark', kind === 'chart' || options.wordType === 'image' ? '图' : '选');
+  const copy = element('span', 'ai-context-chip-copy', label); copy.title = preview || label;
+  copy.setAttribute('role', 'button'); copy.tabIndex = 0;
+  copy.title = `${preview || label} · 点击回到来源`;
+  const openSource = () => {
+    if (kind === 'chart') {
+      if (aiContext.chartId) { selectedArtifactId = aiContext.chartId; artifactListKey = ''; }
+      go('charts'); renderArtifacts(); closeAiSidebar(); return;
+    }
+    returnToWordSource().catch(error => notice(error.message));
+  };
+  copy.addEventListener('click', openSource);
+  copy.addEventListener('keydown', event => {if (event.key === 'Enter' || event.key === ' ') {event.preventDefault(); openSource();}});
+  const remove = element('button', '', '×'); remove.type = 'button'; remove.setAttribute('aria-label', `移除${kind === 'chart' ? '图表' : 'Word 选区'}上下文`);
+  remove.addEventListener('click', () => {
+    if (kind === 'chart') { aiContext.chartId = null; aiContext.chartLabel = ''; }
+    else { clearWordAiContext(); }
+    renderAiContext();
+  });
+  if (options.imageUrl) {
+    const thumb = element('img', 'ai-context-chip-thumb'); thumb.src = options.imageUrl; thumb.alt = '';
+    chip.append(thumb, copy, remove);
+  } else chip.append(mark, copy, remove);
+  return chip;
+}
+function updateAiWordAction() {
+  const button = $('ai-word-open'), status = $('ai-word-sync-status'); if (!button || !status) return;
+  const officeOpen = !$('office-workspace').hidden, fallbackOpen = !$('editor-dialog').hidden;
+  const editorOpen = officeOpen || fallbackOpen;
+  button.hidden = editorOpen; status.hidden = !editorOpen;
+}
+function renderAiContext() {
+  const box = $('ai-context-chips'); if (!box) return;
+  const chips = [];
+  if (aiContext.chartId) chips.push(aiContextChip('chart', `图表 · ${aiContext.chartLabel}`, aiContext.chartLabel));
+  if (aiContext.wordKind === 'image' && aiContext.wordAssetId) {
+    const size = aiContext.wordWidth && aiContext.wordHeight ? `${aiContext.wordWidth}×${aiContext.wordHeight}` : '图片';
+    const label = aiContext.wordMatchedLabel ? `Word 图片 · ${aiContext.wordMatchedLabel}` : `Word 图片 · ${size}`;
+    chips.push(aiContextChip('word', label, `${label} · 点击回到 Word`, {wordType: 'image', imageUrl: aiContext.wordImageUrl}));
+  } else if (aiContext.wordText) {
+    const preview = aiContext.wordText.replace(/\s+/g, ' ');
+    chips.push(aiContextChip('word', `${aiContext.wordSource || 'Word'} 选区 · ${preview.slice(0, 34)}${preview.length > 34 ? '…' : ''}`, preview, {wordType: 'text'}));
+  }
+  if (!chips.length) chips.push(element('span', 'ai-context-empty', '还没引用材料。点上方“选图表”或“打开 Word”，选中的文字或图片会自动进入这里。'));
+  updateAiWordAction();
+  box.replaceChildren(...chips);
+  renderAiSuggestions();
+}
+function renderAiSuggestions() {
+  const box = $('ai-suggestions'); if (!box) return;
+  let suggestions;
+  if (aiContext.wordKind === 'image' && aiContext.chartId) suggestions = ['结合图表解释这张 Word 图片', '图片和图表是否一致', '指出需要核实的数字'];
+  else if (aiContext.wordKind === 'image') suggestions = ['解释这张 Word 图片', '它对应报告里的哪张图', '提取图中的关键数字'];
+  else if (aiContext.chartId && hasWordAiContext()) suggestions = ['结合图表解释这段文字', '图表和这段文字是否一致', '指出需要核实的数字'];
+  else if (aiContext.chartId) suggestions = ['这张图的核心结论是什么', '有哪些关键数字', '这个口径有什么局限'];
+  else if (hasWordAiContext()) suggestions = ['解释这段文字的意思', '这段表述有什么问题', '帮我改得更简洁'];
+  else suggestions = ['这份报告的核心结论是什么', '有哪些关键数字值得关注', '给我一个三点摘要'];
+  box.replaceChildren(...suggestions.map(text => {
+    const button = element('button', 'ai-suggestion', text); button.type = 'button';
+    button.addEventListener('click', () => sendAiMessage(text)); return button;
+  }));
+}
+function renderAiMessages() {
+  const box = $('ai-messages'); if (!box) return;
+  if (!aiMessages.length) {
+    const empty = element('div', 'ai-empty');
+    empty.append(element('span', 'ai-empty-mark', '✦'), element('h3', '', '围绕当前报告提问'),
+      element('p', '', '在“图表解析”选择一张图，或在 Word 编辑器里选中文字、图片，这里会自动带入上下文。'));
+    box.replaceChildren(empty); return;
+  }
+  box.replaceChildren(...aiMessages.map(message => {
+    const error = ['unavailable', 'error'].includes(message.status);
+    const article = element('article', `ai-message ${message.role}${error ? ' ai-message-error' : ''}${message.status === 'pending' ? ' ai-typing' : ''}`);
+    article.dataset.role = message.role; article.dataset.status = message.status || 'ready';
+    article.append(element('span', 'ai-message-label', message.role === 'user' ? '你' : 'AI 助手'),
+      element('div', 'ai-message-body', message.content || ''));
+    if (message.meta) article.append(element('span', 'ai-message-meta', message.meta));
+    if (message.warnings?.length) article.append(element('span', 'ai-message-meta', `数字校验提示：以下数字未在引用材料中找到对应项：${message.warnings.join('、')}`));
+    return article;
+  }));
+  box.scrollTop = box.scrollHeight;
+}
+function updateAiFormState() {
+  $('ai-send').disabled = aiPending;
+  $('ai-send').textContent = aiPending ? '回答中…' : '发送';
+}
+function updateAiInputHeight() {
+  const input = $('ai-input'); input.style.height = 'auto'; input.style.height = `${Math.min(Math.max(input.scrollHeight, 58), 150)}px`;
+}
+function openAiSidebar() {
+  if (!window.matchMedia('(max-width: 980px)').matches) { setAiSidebarCollapsed(false); return; }
+  $('ai-sidebar').classList.add('open');
+  $('ai-sidebar-backdrop').hidden = false;
+  $('ai-sidebar-toggle').setAttribute('aria-expanded', 'true');
+}
+function closeAiSidebar() {
+  $('ai-sidebar').classList.remove('open');
+  $('ai-sidebar-backdrop').hidden = true;
+  $('ai-sidebar-toggle').setAttribute('aria-expanded', 'false');
+}
+function focusAiInput() {
+  openAiSidebar();
+  setTimeout(() => $('ai-input').focus(), 60);
+}
+function normalizeOfficeSelection(value) {
+  if (typeof value === 'string') {
+    const text = value.trim();
+    return text ? {kind: 'text', selectionType: 'text', text: text, image: null} : {kind: 'none', selectionType: 'none', text: '', image: null};
+  }
+  if (!value || typeof value !== 'object') return {kind: 'none', selectionType: 'none', text: '', image: null};
+  const image = value.image && typeof value.image === 'object' ? value.image : null;
+  const src = image && typeof image.src === 'string' ? image.src : '';
+  if ((value.kind === 'image' || value.selectionType === 'drawing' || src) && src) {
+    return {kind: 'image', selectionType: 'drawing', text: '', image: {src: src, width: Number(image.width || 0) || 0, height: Number(image.height || 0) || 0}};
+  }
+  const text = String(value.text || '').trim();
+  if (text) return {kind: 'text', selectionType: String(value.selectionType || 'text'), text: text, image: null};
+  return {kind: 'none', selectionType: String(value.selectionType || 'none'), text: '', image: null};
+}
+function simpleTextHash(value) {
+  let hash = 2166136261;
+  const text = String(value || '');
+  for (let index = 0; index < text.length; index += 1) { hash ^= text.charCodeAt(index); hash = Math.imul(hash, 16777619); }
+  return (hash >>> 0).toString(16);
+}
+function officeSelectionKey(selection) {
+  if (!selection || selection.kind === 'none') return '';
+  if (selection.kind === 'image' && selection.image?.src) return `img:${simpleTextHash(selection.image.src)}:${selection.image.width}x${selection.image.height}`;
+  if (selection.kind === 'text' && selection.text) return `txt:${simpleTextHash(selection.text)}:${selection.text.length}`;
+  return '';
+}
+async function uploadOfficeSelectionImage(image) {
+  if (!job?.id || !image?.src) return null;
+  const cacheKey = simpleTextHash(image.src);
+  if (officeImageCache.has(cacheKey)) return officeImageCache.get(cacheKey);
+  try {
+    const metadata = await api(`/api/jobs/${job.id}/report/word-selection-image`, {src: image.src, width: image.width, height: image.height});
+    officeImageCache.set(cacheKey, metadata);
+    return metadata;
+  } catch (error) {
+    notice(`Word 图片引用失败：${error.message}`);
+    return null;
+  }
+}
+async function applyOfficeSelection(value) {
+  const selection = normalizeOfficeSelection(value);
+  if (selection.kind === 'none') return false;
+  const key = officeSelectionKey(selection);
+  if (!key || key === lastOfficeSelectionKey || key === pendingOfficeSelectionKey) return false;
+  pendingOfficeSelectionKey = key;
+  try {
+    if (selection.kind === 'image') {
+      const metadata = await uploadOfficeSelectionImage(selection.image);
+      if (!metadata) return false;
+      setAiWordImageContext(metadata, 'OnlyOffice');
+    } else if (!setAiWordContext(selection.text, 'OnlyOffice')) return false;
+    lastOfficeSelectionKey = key;
+    renderAiContext(); updateAiWordAction(); notice('');
+    return true;
+  } finally {
+    if (pendingOfficeSelectionKey === key) pendingOfficeSelectionKey = '';
+  }
+}
+function handleOfficeBridgePayload(raw) {
+  let payload = raw;
+  for (let depth = 0; depth < 4; depth += 1) {
+    if (typeof payload === 'string') { try { payload = JSON.parse(payload); } catch (error) { return null; } }
+    if (payload && (payload.command || payload.type === 'onlyoffice-ai-selection')) break;
+    if (payload && payload.data) { payload = payload.data; continue; }
+    return null;
+  }
+  if (!payload || !payload.command) return null;
+  if (payload.command === 'aiPluginReady') { officePluginReady = true; return payload; }
+  if (payload.command !== 'aiSelection') return payload;
+  const data = payload.data && typeof payload.data === 'object' ? payload.data : payload;
+  const selection = normalizeOfficeSelection(data);
+  if (selection.kind !== 'none') applyOfficeSelection(selection).catch(error => notice(`Word 选区同步失败：${error.message}`));
+  return payload;
+}
+function captureFallbackWordSelection() {
+  let selected = '';
+  const active = document.activeElement;
+  if (active && active.matches && active.matches('#editor-blocks textarea.doc-text')) {
+    const start = active.selectionStart ?? 0, end = active.selectionEnd ?? 0;
+    if (end > start) selected = active.value.slice(start, end).trim();
+  } else {
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && $('editor-blocks').contains(selection.anchorNode)) selected = selection.toString().trim();
+  }
+  if (selected) fallbackWordSelection = selected;
+  if (selected && !$('editor-dialog').hidden && (selected !== aiContext.wordText || aiContext.wordKind !== 'text')) {
+    setAiWordContext(selected, 'Word');
+    notice('');
+  }
+  return fallbackWordSelection;
+}
+async function openWordEditorFromSidebar() {
+  closeAiSidebar();
+  if ((officeEditor && !$('office-workspace').hidden) || !$('editor-dialog').hidden) { go('reports'); return; }
+  go('reports');
+  if (!(job?.id && job?.status === 'success' && job?.report)) {
+    notice('当前没有可编辑的 Word。请先在“任务运行”生成一份报告。'); return;
+  }
+  if (!current || current.id !== job.report.id) {
+    try { await showCurrent(job.report); }
+    catch (error) { notice(error.message); return; }
+  }
+  notice('正在打开 Word 编辑器…');
+  await openOnlyOfficeEditor();
+  if (!$('office-workspace').hidden || !$('editor-dialog').hidden) notice('');
+  else notice('Word 编辑器未能打开，请稍后重试。');
+}
+async function returnToWordSource() { await openWordEditorFromSidebar(); }
+async function sendAiMessage(messageOverride) {
+  if (aiPending) return;
+  const input = $('ai-input');
+  const message = String(messageOverride === undefined ? input.value : messageOverride).trim();
+  if (!message) { input.focus(); return; }
+  const history = aiMessages.filter(item => item.role === 'user' || item.status === 'ready').slice(-10).map(item => ({role: item.role, content: item.content}));
+  input.value = '';
+  updateAiInputHeight();
+  aiMessages.push({role: 'user', content: message, status: 'ready'});
+  const pending = {role: 'assistant', content: '正在阅读当前报告与引用材料', status: 'pending'};
+  aiMessages.push(pending); aiPending = true; updateAiFormState(); renderAiMessages();
+  const context = {
+    page: activePage,
+    job_id: job?.id || '',
+    report_id: current?.id || job?.report?.id || '',
+    artifact_id: aiContext.chartId || '',
+    word_selection: aiContext.wordKind === 'text' ? (aiContext.wordText || '') : '',
+    word_image: aiContext.wordKind === 'image' && aiContext.wordAssetId ? {asset_id: aiContext.wordAssetId} : null,
+  };
+  try {
+    const response = await api('/api/ai/chat', {message, history, context});
+    if (response.status === 'ready') {
+      pending.status = 'ready'; pending.content = response.answer || '';
+      const used = response.context_used || {}, sources = [];
+      if (used.has_report) sources.push('报告摘要');
+      if (used.chart) sources.push('当前图表');
+      if (used.has_word_selection) sources.push('Word 选区');
+      if (used.word_image) sources.push(used.word_image_match ? `Word 图片（${used.word_image_match}）` : 'Word 图片');
+      pending.meta = `${response.model || 'AI'} · 依据：${sources.length ? sources.join(' + ') : '当前上下文'}`;
+      pending.warnings = response.grounding_warnings || [];
+    } else {
+      pending.status = response.status || 'error';
+      pending.content = response.reason || 'AI 助手暂时无法回答。';
+      pending.meta = pending.status === 'unavailable' ? '模型尚未配置，问题和上下文已保留。' : '本次回答未完成。';
+    }
+  } catch (error) {
+    pending.status = 'error'; pending.content = `AI 助手请求失败：${error.message}`; pending.meta = '请稍后重试，或检查本机服务状态。';
+  } finally {
+    aiPending = false; updateAiFormState(); renderAiMessages();
+    if (aiMessages.length > 40) aiMessages = aiMessages.slice(-40);
+  }
+}
+async function initializeAi() {
+  renderAiContext(); renderAiMessages(); updateAiFormState(); updateAiInputHeight();
+  try {
+    const status = await api('/api/ai/status');
+    $('ai-model-note').textContent = status.configured ? `${status.provider} · ${status.model} · 模型已配置` : (status.reason || '模型尚未配置');
+  } catch (error) { $('ai-model-note').textContent = '模型状态读取失败'; }
+}
 function busy() { return job && ['pending', 'running'].includes(job.status); }
+function setAiSidebarCollapsed(collapsed, persist = true) {
+  const shell = document.querySelector('.app-shell'); if (!shell) return;
+  shell.classList.toggle('ai-collapsed', !!collapsed);
+  $('ai-sidebar-collapse').setAttribute('aria-expanded', String(!collapsed));
+  $('ai-sidebar-toggle').setAttribute('aria-expanded', window.matchMedia('(max-width: 980px)').matches ? 'false' : String(!collapsed));
+  if (persist) { try { localStorage.setItem(AI_SIDEBAR_KEY, collapsed ? '1' : '0'); } catch (error) { /* storage may be unavailable */ } }
+}
+function restoreAiSidebarState() {
+  let collapsed = false;
+  try { collapsed = localStorage.getItem(AI_SIDEBAR_KEY) === '1'; } catch (error) { collapsed = false; }
+  setAiSidebarCollapsed(collapsed, false);
+}
+function setLeftSidebarCollapsed(collapsed, persist = true) {
+  const shell = document.querySelector('.app-shell'); if (!shell) return;
+  shell.classList.toggle('left-collapsed', !!collapsed);
+  $('sidebar-collapse').setAttribute('aria-expanded', String(!collapsed));
+  $('sidebar-expand').setAttribute('aria-expanded', String(!collapsed));
+  if (persist) { try { localStorage.setItem(LEFT_SIDEBAR_KEY, collapsed ? '1' : '0'); } catch (error) { /* storage may be unavailable */ } }
+}
+function restoreLeftSidebarState() {
+  let collapsed = false;
+  try { collapsed = localStorage.getItem(LEFT_SIDEBAR_KEY) === '1'; } catch (error) { collapsed = false; }
+  setLeftSidebarCollapsed(collapsed, false);
+}
 function pageFromPath() { const first = location.pathname.replace(/^\/+|\/+$/g, '').split('/')[0]; return PAGE_META[first] ? first : 'overview'; }
 function updateRouteUi(route, push = false, replace = false) {
   if (!PAGE_META[route]) route = 'overview';
   activePage = route;
   const meta = PAGE_META[route];
-  $('page-kicker').textContent = meta.kicker; $('page-title').textContent = meta.title; $('page-description').textContent = meta.description;
   document.title = `${meta.title} · 学科报告 Agent`;
   document.querySelectorAll('.app-page').forEach(page => { page.hidden = page.dataset.page !== route; });
   document.querySelectorAll('.nav-item').forEach(item => { const active = item.dataset.route === route; item.classList.toggle('active', active); if (active) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current'); });
@@ -53,7 +403,6 @@ function renderOverview() {
   const artifactList = Array.isArray(latest?.artifacts) ? latest.artifacts : [];
   const generatedCount = artifactList.filter(item => item.status === 'generated').length;
   $('sidebar-agent-status').textContent = working ? `正在执行 · ${generatedCount} 个节点` : status === 'success' ? '最近任务已完成' : status === 'error' ? '最近任务需处理' : '待命';
-  $('topbar-status').textContent = working ? 'Agent 正在执行' : '本机运行';
   $('overview-agent-state').textContent = working ? '执行中' : status === 'success' ? '已就绪' : status === 'error' ? '需处理' : '待命';
   $('overview-agent-desc').textContent = working
     ? (artifactList.length ? `已生成 ${generatedCount} 个图表节点，Agent 仍在继续执行后续阶段。` : 'Agent 正在执行流程，可前往“任务运行”查看实时阶段。')
@@ -126,6 +475,7 @@ function renderJob() {
   renderArtifacts();
   updateEditButton();
   renderOverview();
+  updateAiScope();
 }
 function artifactStatusText(status) { return ({generated: '已生成', running: '绘制中', pending: '等待中', skipped: '已跳过', error: '失败'}[status] || status || '等待中'); }
 function artifactTypeText(type) { return type === 'chart' ? '图表' : '表格'; }
@@ -149,29 +499,32 @@ function renderArtifacts() {
   const key = JSON.stringify([job?.id, list.map(item => [item.id, item.status, item.ai?.status])]);
   if (key !== artifactListKey) {
     artifactListKey = key;
-    $('artifact-list').replaceChildren(...list.map((item, index) => {
-      const button = element('button', `artifact-item ${item.status}`);
-      button.type = 'button'; button.dataset.artifactId = item.id; button.dataset.status = item.status;
-      button.setAttribute('aria-pressed', String(item.id === selectedArtifactId));
-      button.append(element('span', 'artifact-order', String(index + 1).padStart(2, '0')));
-      const thumb = element('span', 'artifact-thumb');
-      if (item.preview_url && item.status === 'generated') {
-        const img = element('img'); img.src = item.preview_url; img.alt = ''; img.loading = 'lazy'; thumb.append(img);
-      } else { thumb.classList.add('empty'); thumb.textContent = item.status === 'skipped' ? '跳过' : item.status === 'error' ? '失败' : '…'; }
-      const copy = element('span', 'artifact-item-copy');
+    $('artifact-select').replaceChildren(...list.map((item, index) => {
       const aiText = item.ai?.status === 'ready' ? ' · AI 已解读' : item.ai?.status === 'error' ? ' · AI 失败' : item.ai?.status === 'unavailable' ? ' · AI 未配置' : '';
-      copy.append(element('strong', '', item.label || item.id), element('small', '', `${artifactTypeText(item.artifact_type)} · ${artifactStatusText(item.status)}${aiText}`));
-      button.append(thumb, copy);
-      button.addEventListener('click', () => { selectedArtifactId = item.id; artifactListKey = ''; renderArtifacts(); });
-      return button;
+      const option = element('option', '', `${String(index + 1).padStart(2, '0')} · ${item.label || item.id}（${artifactTypeText(item.artifact_type)} · ${artifactStatusText(item.status)}${aiText}）`);
+      option.value = item.id;
+      return option;
     }));
   }
-  document.querySelectorAll('.artifact-item').forEach(item => { const selected = item.dataset.artifactId === selectedArtifactId; item.classList.toggle('selected', selected); item.setAttribute('aria-pressed', String(selected)); });
+  const selectedIndex = Math.max(0, list.findIndex(item => item.id === selectedArtifactId));
+  $('artifact-select').value = selectedArtifactId;
+  $('artifact-prev').disabled = selectedIndex <= 0;
+  $('artifact-next').disabled = selectedIndex >= list.length - 1;
+  $('artifact-picker-meta').textContent = `${String(selectedIndex + 1).padStart(2, '0')} / ${list.length}`;
   renderArtifactDetail();
+}
+function stepArtifact(offset) {
+  if (!artifacts.length) return;
+  const currentIndex = Math.max(0, artifacts.findIndex(item => item.id === selectedArtifactId));
+  const nextIndex = Math.min(Math.max(currentIndex + offset, 0), artifacts.length - 1);
+  if (artifacts[nextIndex].id === selectedArtifactId) return;
+  selectedArtifactId = artifacts[nextIndex].id;
+  renderArtifacts();
 }
 function renderArtifactDetail() {
   const item = artifacts.find(row => row.id === selectedArtifactId) || artifacts[0];
   if (!item) return;
+  if (activePage === 'charts') setAiChartContext(item);
   $('artifact-detail-type').textContent = artifactTypeText(item.artifact_type);
   $('artifact-detail-title').textContent = item.label || item.id;
   $('artifact-detail-index').textContent = `节点 ${String(item.order || (artifacts.indexOf(item) + 1)).padStart(2, '0')} / ${artifacts.length}`;
@@ -197,6 +550,7 @@ function renderArtifactDetail() {
   const analyzeButton = $('artifact-analyze');
   analyzeButton.disabled = analyzing || item.status !== 'generated';
   analyzeButton.textContent = analyzing ? '正在解析…' : ai.status === 'ready' ? '重新解析' : 'AI 解析这张图';
+  $('artifact-ask-ai').disabled = item.status !== 'generated';
   const box = $('artifact-ai-content');
   if (analyzing) { box.replaceChildren(element('p', 'quiet', '正在依据该图的真实数据生成解读，请稍候…')); return; }
   if (ai.status === 'ready') {
@@ -208,7 +562,13 @@ function renderArtifactDetail() {
     box.replaceChildren(...nodes); return;
   }
   if (ai.status === 'unavailable' || ai.status === 'error') { box.replaceChildren(element('p', 'ai-error', ai.reason || 'AI 解析暂不可用。')); return; }
-  box.replaceChildren(element('p', 'quiet', '点击后，AI 将只依据这张图的真实数据和口径，解释它展示了什么、有哪些关键发现以及如何理解。'));
+  box.replaceChildren(element('p', 'quiet', '可以点击“在右侧提问”围绕这张图继续问答，或点击“AI 解析这张图”生成结构化解读。'));
+}
+function askAiAboutSelectedArtifact() {
+  const item = artifacts.find(row => row.id === selectedArtifactId) || artifacts[0];
+  if (!item || item.status !== 'generated') return;
+  setAiChartContext(item);
+  focusAiInput();
 }
 async function analyzeSelectedArtifact() {
   if (!job?.id || !selectedArtifactId || artifactAiLoading) return;
@@ -224,16 +584,24 @@ function updateEditButton() {
   const canEdit = !!(job?.id && job?.status === 'success' && job?.report && current && current.id === job.report.id);
   $('edit-docx').hidden = !canEdit;
 }
+function showReportWorkspace(mode) {
+  $('review').hidden = mode !== 'review';
+  $('office-workspace').hidden = mode !== 'office';
+  $('editor-dialog').hidden = mode !== 'editor';
+  document.querySelector('.app-shell').classList.toggle('editor-open', mode === 'office' || mode === 'editor');
+  updateAiWordAction();
+}
 function openDocumentEditor() {
   if (!job?.id || !job?.report) return;
   editorDoc = null; editorDirty = false; editorOriginal = new Map(); editorPages = []; editorPageIndex = 0;
+  fallbackWordSelection = ''; officePluginReady = false;
   editorFinalizeToken += 1;
   $('editor-preview-stage').classList.remove('updating');
   $('editor-status').textContent = '正在读取 DOCX 文档…'; $('editor-version').textContent = '';
   $('editor-blocks').replaceChildren(); $('editor-preview-stage').dataset.empty = '正在生成真实分页预览…'; $('editor-page-image').removeAttribute('src'); $('save-document').disabled = true;
-  if (!$('editor-dialog').open) $('editor-dialog').showModal();
+  showReportWorkspace('editor'); $('editor-dialog').focus();
   api(`/api/jobs/${job.id}/report/editor`).then(payload => {
-    editorDoc = payload; renderEditor(payload); $('editor-status').textContent = '已加载真实 Word 分页与文字内容，可在右侧修改。';
+    editorDoc = payload; renderEditor(payload); $('editor-status').textContent = '已加载真实 Word 分页与文字内容；选区会自动同步到右侧 AI 助手。';
   }).catch(error => { $('editor-status').textContent = `读取失败：${error.message}`; });
 }
 function autoGrow(area) { area.style.height = 'auto'; area.style.height = `${Math.max(area.scrollHeight, 26)}px`; }
@@ -309,7 +677,7 @@ function filterEditorBlocks() {
 }
 function normalizeEditorText(value) { return String(value || '').replace(/\u00a0/g, ' ').replace(/\r/g, '').replace(/\n+$/, ''); }
 async function pollEditorFinalize(version, token) {
-  while (token === editorFinalizeToken && $('editor-dialog').open) {
+  while (token === editorFinalizeToken && !$('editor-dialog').hidden) {
     await new Promise(resolve => setTimeout(resolve, 800));
     if (token !== editorFinalizeToken) return;
     try {
@@ -317,7 +685,7 @@ async function pollEditorFinalize(version, token) {
       if (token !== editorFinalizeToken) return;
       job = latest; renderOverview(); currentLabel();
       const finalize = job.editor_finalize || {};
-      if (finalize.version === version && finalize.status === 'ready') {
+      if (finalize.version >= version && finalize.status === 'ready') {
         if (job.report) await showCurrent(job.report);
         if (token !== editorFinalizeToken) return;
         const payload = await api(`/api/jobs/${job.id}/report/editor`);
@@ -335,7 +703,7 @@ async function pollEditorFinalize(version, token) {
         }
         notice(''); return;
       }
-      if (finalize.version === version && finalize.status === 'error') {
+      if (finalize.version >= version && finalize.status === 'error') {
         $('editor-preview-stage').classList.remove('updating');
         $('editor-status').textContent = `已保存为 v${version}，但分页预览更新失败：${finalize.error || '未知错误'}`;
         notice(`分页预览更新失败，Word 文件仍可下载：${finalize.error || '未知错误'}`); return;
@@ -376,7 +744,149 @@ async function saveDocumentEdits() {
 function closeDocumentEditor() {
   if (editorDirty && !window.confirm('当前有未保存的修改，确定关闭编辑器吗？')) return;
   editorFinalizeToken += 1; $('editor-preview-stage').classList.remove('updating');
-  $('editor-dialog').close(); editorDoc = null; editorDirty = false;
+  showReportWorkspace('review'); editorDoc = null; editorDirty = false; fallbackWordSelection = '';
+}
+function waitMilliseconds(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+function loadOfficeApi(url) {
+  if (window.DocsAPI && window.DocsAPI.DocEditor) return Promise.resolve();
+  if (officeScriptPromise) return officeScriptPromise;
+  officeScriptPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = url; script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => { officeScriptPromise = null; reject(new Error('OnlyOffice 前端脚本加载失败')); };
+    document.head.append(script);
+  });
+  return officeScriptPromise;
+}
+function resetOnlyOfficeHost() {
+  const workspace = $('office-workspace');
+  workspace.querySelectorAll('iframe').forEach(frame => frame.remove());
+  workspace.querySelectorAll('.office-editor-host').forEach(host => host.remove());
+  const host = element('div', 'office-editor-host'); host.id = 'office-editor-host'; workspace.append(host);
+  return host;
+}
+function destroyOnlyOfficeEditor() {
+  if (officeEditor) { try { officeEditor.destroyEditor(); } catch (error) { /* editor may already be closed */ } officeEditor = null; }
+  const workspace = $('office-workspace');
+  if (workspace) { workspace.querySelectorAll('iframe').forEach(frame => frame.remove()); workspace.querySelectorAll('.office-editor-host').forEach(host => host.remove()); }
+  officeSessionId = null; officePluginReady = false;
+  lastOfficeSelectionKey = ''; pendingOfficeSelectionKey = ''; officeImageCache = new Map();
+}
+async function pollOfficeFinalize(jobId, version) {
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    await waitMilliseconds(900);
+    if (!job || job.id !== jobId) return;
+    try {
+      const latest = (await api(`/api/jobs/${jobId}`)).job;
+      if (!job || job.id !== jobId) return;
+      job = latest; renderOverview(); currentLabel();
+      const finalize = job.editor_finalize || {};
+      if (finalize.version === version && finalize.status === 'ready') {
+        if (job.report) await showCurrent(job.report);
+        renderJob(); notice(`OnlyOffice 已保存为 v${finalize.version}，真实分页预览已更新。`);
+        return;
+      }
+      if (finalize.version === version && finalize.status === 'error') {
+        notice(`OnlyOffice 已保存但分页预览更新失败：${finalize.error || '未知错误'}`);
+        return;
+      }
+    } catch (error) { /* background finalize is still running */ }
+  }
+}
+async function openOnlyOfficeEditor() {
+  if (!job?.id || !job?.report) return;
+  if (officeEditor) destroyOnlyOfficeEditor();
+  officePollToken += 1; const token = officePollToken;
+  $('office-status').textContent = '正在连接 OnlyOffice 文档服务…';
+  $('office-save').disabled = true;
+  showReportWorkspace('office');
+  resetOnlyOfficeHost();
+  try {
+    const response = await api(`/api/jobs/${job.id}/report/office/config`);
+    if (!response.available) {
+      showReportWorkspace('review');
+      notice(`${response.reason || 'OnlyOffice 文档服务暂时不可用'} 已切换到轻量文本编辑器。`);
+      openDocumentEditor(); return;
+    }
+    await loadOfficeApi(response.api_js);
+    if (token !== officePollToken) return;
+    officeSessionId = response.session_id;
+    const editorConfig = response.config;
+    editorConfig.events = {
+      onDocumentReady: () => {
+        if (token !== officePollToken) return;
+        $('office-status').textContent = 'OnlyOffice 已就绪，可直接修改；选中文字或图片会自动同步到右侧 AI 助手。';
+        $('office-save').disabled = false;
+      },
+      onError: event => {
+        const data = event?.data || {};
+        $('office-status').textContent = `OnlyOffice 错误：${data.errorDescription || data.errorCode || '未知错误'}`;
+      },
+      onInfo: event => {
+        handleOfficeBridgePayload(event?.data || event);
+      },
+    };
+    officeEditor = new window.DocsAPI.DocEditor('office-editor-host', editorConfig);
+    $('office-status').textContent = '正在加载 Word 文档…';
+  } catch (error) {
+    $('office-status').textContent = `OnlyOffice 无法加载：${error.message}`;
+    $('office-save').disabled = true;
+    notice(`OnlyOffice 无法加载：${error.message}`);
+  }
+}
+async function saveAndCloseOnlyOffice() {
+  if (!job?.id || !officeSessionId) return;
+  const jobId = job.id, sessionId = officeSessionId;
+  officePollToken += 1; const token = officePollToken;
+  const startedAt = Date.now();
+  $('office-save').disabled = true; $('office-status').textContent = '正在请求 OnlyOffice 保存当前文档…';
+  try {
+    await api(`/api/jobs/${jobId}/report/office/forcesave`, {session_id: sessionId});
+    let lastSave = null;
+    const deadline = Date.now() + 20000;
+    while (Date.now() < deadline && token === officePollToken) {
+      await waitMilliseconds(600);
+      const session = await api(`/api/jobs/${jobId}/report/office/session/${sessionId}`);
+      if (session.last_error) throw new Error(session.last_error.message || 'OnlyOffice 保存失败');
+      if (session.last_save && Date.parse(session.last_save.at) >= startedAt - 1500) { lastSave = session.last_save; break; }
+    }
+    if (!lastSave) throw new Error('等待 OnlyOffice 保存回调超时');
+    try { await api(`/api/jobs/${jobId}/report/office/session/${sessionId}/finish`, {}); } catch (error) { /* duplicate close callback is deduplicated by content hash */ }
+    destroyOnlyOfficeEditor(); showReportWorkspace('review');
+    job = (await api(`/api/jobs/${jobId}`)).job; renderOverview(); currentLabel();
+    if (lastSave.changed) {
+      if (job.report) await showCurrent(job.report);
+      renderJob();
+      notice(`OnlyOffice 已保存为 v${lastSave.version}，真实分页预览正在后台更新。`);
+      pollOfficeFinalize(jobId, lastSave.version);
+    } else { renderJob(); notice('文档没有新的修改。'); }
+  } catch (error) {
+    $('office-status').textContent = `保存失败：${error.message}`; $('office-save').disabled = false; notice(`OnlyOffice 保存失败：${error.message}`);
+  }
+}
+async function closeOnlyOfficeEditor() {
+  const jobId = job?.id, sessionId = officeSessionId;
+  officePollToken += 1; const token = officePollToken;
+  destroyOnlyOfficeEditor(); showReportWorkspace('review');
+  if (!jobId || !sessionId) return;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    await waitMilliseconds(600);
+    if (token !== officePollToken) return;
+    try {
+      const session = await api(`/api/jobs/${jobId}/report/office/session/${sessionId}`);
+      if (session.last_error) { notice(`OnlyOffice 保存失败：${session.last_error.message || '未知错误'}`); return; }
+      if (session.last_save) {
+        if (session.last_save.changed) {
+          job = (await api(`/api/jobs/${jobId}`)).job; renderOverview(); currentLabel();
+          if (job.report) await showCurrent(job.report);
+          renderJob(); notice(`OnlyOffice 已保存为 v${session.last_save.version}，真实分页预览正在后台更新。`);
+          pollOfficeFinalize(jobId, session.last_save.version);
+        }
+        return;
+      }
+    } catch (error) { /* close callback may still be in flight */ }
+  }
 }
 function renderStageResult() {
   const stages = job?.stages || bootstrap.stages;
@@ -438,7 +948,9 @@ function renderElapsed() {
 }
 async function showCurrent(report) {
   const detail = await api(`/api/reports/${report.id}`);
+  const reportChanged = !!current && current.id !== detail.id;
   current = detail;
+  if (reportChanged) resetAiContext();
   currentLabel();
   $('current-pages').textContent = `${report.page_count} 页`;
   $('current-code').textContent = `${bootstrap.university} · ${report.code}`;
@@ -448,7 +960,7 @@ async function showCurrent(report) {
   const cover = element('img'); cover.src = detail.pages[0]; cover.alt = `${report.name}报告首页`;
   $('current-cover').replaceChildren(cover); $('current-cover').disabled = false;
   $('preview').disabled = false; $('download').hidden = false; $('download').href = detail.docx_url;
-  currentLabel(); updateEditButton(); renderOverview();
+  currentLabel(); updateEditButton(); renderOverview(); updateAiScope();
 }
 async function sampleReports() {
   $('sample').disabled = true;
@@ -483,6 +995,7 @@ async function startJob() {
   if (busy()) return;
   notice(''); $('start').disabled = true;
   followStage = true; resultImageId = null; resultKey = '';
+  aiMessages = []; aiPending = false; updateAiFormState(); renderAiMessages(); resetAiContext();
   artifacts = []; selectedArtifactId = null; artifactListKey = ''; lastArtifactCount = 0; $('artifact-explorer').hidden = true;
   try {
     job = (await api('/api/jobs', {subject_code: $('subject').value})).job;
@@ -535,8 +1048,12 @@ $('sample').addEventListener('click', () => sampleReports().catch(error => notic
 $('preview').addEventListener('click', () => current && openViewer(current));
 $('current-cover').addEventListener('click', () => current && openViewer(current));
 $('close-viewer').addEventListener('click', () => $('viewer').close());
+$('artifact-select').addEventListener('change', event => {selectedArtifactId = event.target.value; renderArtifacts();});
+$('artifact-prev').addEventListener('click', () => stepArtifact(-1));
+$('artifact-next').addEventListener('click', () => stepArtifact(1));
+$('artifact-ask-ai').addEventListener('click', askAiAboutSelectedArtifact);
 $('artifact-analyze').addEventListener('click', analyzeSelectedArtifact);
-$('edit-docx').addEventListener('click', openDocumentEditor);
+$('edit-docx').addEventListener('click', openOnlyOfficeEditor);
 $('close-editor').addEventListener('click', closeDocumentEditor);
 $('save-document').addEventListener('click', saveDocumentEdits);
 $('editor-prev').addEventListener('click', () => setEditorPage(editorPageIndex - 1));
@@ -552,6 +1069,24 @@ $('page-image').addEventListener('load', () => {$('image-state').textContent = '
 $('page-image').addEventListener('error', () => {$('image-state').textContent = '页面读取失败，请切换后重试。';});
 $('viewer').addEventListener('keydown', event => {if (event.target.tagName === 'INPUT') return; if (event.key === 'ArrowLeft') movePage(-1); if (event.key === 'ArrowRight') movePage(1);});
 $('editor-dialog').addEventListener('keydown', event => {if (event.key === 'Escape') {event.preventDefault(); closeDocumentEditor();}});
+$('office-save').addEventListener('click', saveAndCloseOnlyOffice);
+$('office-close').addEventListener('click', closeOnlyOfficeEditor);
+$('editor-blocks').addEventListener('mouseup', captureFallbackWordSelection);
+$('editor-blocks').addEventListener('keyup', captureFallbackWordSelection);
+document.addEventListener('selectionchange', () => {if (!$('editor-dialog').hidden) captureFallbackWordSelection();});
+$('ai-form').addEventListener('submit', event => {event.preventDefault(); sendAiMessage();});
+$('ai-input').addEventListener('input', updateAiInputHeight);
+$('ai-input').addEventListener('keydown', event => {if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {event.preventDefault(); sendAiMessage();}});
+$('sidebar-collapse').addEventListener('click', () => setLeftSidebarCollapsed(true));
+$('sidebar-expand').addEventListener('click', () => setLeftSidebarCollapsed(false));
+$('ai-sidebar-collapse').addEventListener('click', () => setAiSidebarCollapsed(true));
+$('ai-sidebar-toggle').addEventListener('click', () => {$('ai-sidebar').classList.contains('open') ? closeAiSidebar() : openAiSidebar();});
+$('ai-sidebar-close').addEventListener('click', closeAiSidebar);
+$('ai-sidebar-backdrop').addEventListener('click', closeAiSidebar);
+$('ai-grab-chart').addEventListener('click', () => {go('charts'); closeAiSidebar(); notice('选择一张图表，它会自动进入右侧 AI 助手。');});
+$('ai-word-open').addEventListener('click', () => openWordEditorFromSidebar().catch(error => notice(error.message)));
+window.addEventListener('message', event => {handleOfficeBridgePayload(event.data);});
+window.matchMedia('(max-width: 980px)').addEventListener?.('change', event => {if (!event.matches) closeAiSidebar();});
 document.addEventListener('click', event => {
   const target = event.target.closest('[data-route]');
   if (!target || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || target.target === '_blank') return;
@@ -561,6 +1096,8 @@ window.addEventListener('popstate', () => updateRouteUi(pageFromPath(), false));
 setInterval(() => {if (busy()) renderElapsed();}, 1000);
 
 (async function init() {
+  restoreLeftSidebarState();
+  restoreAiSidebarState();
   try {
     bootstrap = await api('/api/bootstrap');
     $('university').textContent = `${bootstrap.university} · 学科发展分析`;
@@ -575,6 +1112,7 @@ setInterval(() => {if (busy()) renderElapsed();}, 1000);
     const rows = (await api('/api/reports')).reports;
     const example = job?.report || rows.find(row => row.code === bootstrap.default_subject_code) || rows[0];
     if (example) await showCurrent(example);
+    await initializeAi();
     await sampleReports(); schedulePoll();
   } catch (error) {notice(`工作台未能初始化：${error.message}`);}
 })();

@@ -19,10 +19,19 @@
 关闭启动终端会结束页面服务。报告工作进程独立运行，重启页面后能读取既有任务。
 Windows 继续使用原来的 `.cmd`、pywin32 和 Word COM，不安装 Mac 依赖。
 
+在线编辑使用本机 OnlyOffice Document Server：`start_onlyoffice.command` 会启动
+Colima 和 `word-tool-onlyoffice` 容器（只绑定 `127.0.0.1:8088`），并等待健康检查；
+脚本同时把 `tools/onlyoffice-plugin/ai-sidebar-bridge/` 同步到容器的版本化系统插件目录
+`ai-sidebar-bridge-v3/`（用于绕过 OnlyOffice 静态资源的强缓存），
+供右侧 AI 助手读取 Word 当前选区。`start_report_demo.command` 会先调用它，失败时回退到项目内置的轻量文本编辑器。
+OnlyOffice 当前为本地单用户配置（JWT 关闭，仅本机访问），开放多人使用前需启用
+JWT、HTTPS、登录和访问控制。
+
 业务参数仍在 `configs/runtime/agent_runtime_profile.json`、
 `current_subject_request.json`、`web_demo_profile.json`；机器路径在被忽略的
-`configs/runtime/local_runtime.json`。演示关闭外部叙述 API，不需要 API Key；
-不要把这一点推定为全局批量入口也关闭 API。
+`configs/runtime/local_runtime.json`。报告正文生成默认不调用外部叙述 API；
+右侧 AI 助手和逐图表解读需要 `DEEPSEEK_API_KEY`，未配置时会明确显示不可用原因，
+不会用固定模板冒充模型回答。
 
 ## 在另一台 Mac 初始化
 

@@ -1,0 +1,29 @@
+{
+  "name": "AI Sidebar Selection Bridge",
+  "nameLocale": {
+    "zh": "右侧 AI 选区桥接"
+  },
+  "offered": "本地学科报告工作台",
+  "guid": "asc.{3E5D8F7A-6B42-4C91-9A73-5F2D8E4B1C66}",
+  "version": "1.1.0",
+  "variations": [
+    {
+      "description": "Send the current Word selection to the local AI sidebar.",
+      "descriptionLocale": {
+        "zh": "把当前 Word 选区发送到右侧 AI 助手。"
+      },
+      "url": "index.html",
+      "icons": ["icon.png"],
+      "isViewer": false,
+      "EditorsSupport": ["word"],
+      "initDataType": "text",
+      "isVisual": false,
+      "isModal": false,
+      "isInsideMode": false,
+      "isSystem": true,
+      "initOnSelectionChanged": true,
+      "isUpdateOleOnResize": false,
+      "buttons": []
+    }
+  ]
+}

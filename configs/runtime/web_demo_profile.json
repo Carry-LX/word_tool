@@ -64,5 +64,13 @@
   "chart_ai": {
     "enabled": true,
     "auto_analyze": false
+  },
+  "onlyoffice": {
+    "enabled": true,
+    "document_server_url": "http://127.0.0.1:8088",
+    "container_host_base": "http://host.docker.internal:8776",
+    "health_path": "/healthcheck",
+    "command_path": "/coauthoring/CommandService.ashx",
+    "docker_container": "word-tool-onlyoffice"
   }
 }
