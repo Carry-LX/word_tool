@@ -18,7 +18,7 @@
 - 新增 `scripts/report_assistant.py`、`GET /api/ai/status`、`POST /api/ai/chat`。请求携带 `message`、历史对话和 `context`（页面、任务、报告、图表节点、Word 文字选区或图片选区）；服务端汇总当前报告正文摘要、图表看点/真实数据预览、匹配图表和选区后调用 OpenAI-compatible 接口，返回 `ready / unavailable / error`。沿用 `web_demo_profile.json` 的 `chart_ai` 配置并继承 `word_pipeline.narrative_llm`；需要环境变量 `DEEPSEEK_API_KEY`，未配置时不伪造回答并明确提示。
 - 验证：`scripts/check_demo_dashboard.py` 通过，新增 `unified_ai_sidebar`、`sidebar_direct_flow`、`chart_ai_context`、`automatic_selection_no_buttons`、`word_selection_live_refresh`、`word_image_reference`、`editor_full_height`、`ai_chat_api`、`left_sidebar_collapse`、`ai_sidebar_collapse`、`artifact_selector`、`no_top_header`。真实 Edge/Chromium 已确认：左栏收起后中间宽度 864px → 1100px，右侧 AI 收起后 864px → 1204px；图表页下拉选择器可用且无 22 项缩略图列表；上方 `.workspace-header` 已不存在；OnlyOffice 编辑器高度 885px → 1030px（1050px 视口）；重新划选文字 chip 会变化；真实点选 Word 图表图片会自动出现“指标共性图”缩略图引用并匹配对应 artifact；轻量编辑器也覆盖了选区刷新。无 Key 的对话提示与模拟模型调用均通过。
 - OnlyOffice 页内保存也在隔离副本上复测通过：从 v5 保存为 v6，写入测试标记，后台 `editor_finalize` 为 `ready`，QA `pass`，重新分页 24 → 22 页；临时副本已清理，没有改正式报告。
-- 本轮 OnlyOffice、AI 侧栏与交接改动仍在工作区，尚未提交或推送；上一检查点 `e23dbc2` 已在远端。`.DS_Store`、`slides_work/` 仍为无关本地未跟踪项。
+- 主要功能已提交为 `0ef47b1 完成 OnlyOffice 页内编辑与统一 AI 助手`，并已推送 `origin/codex/mac-portability` 与 `origin/main`；本行交接状态的随后文档提交也同步到远端。`.DS_Store`、`slides_work/` 仍为无关本地未跟踪项。
 
 ## 2026-12-24 本地工作台端口调整为 8776
 
