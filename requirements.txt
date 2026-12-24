@@ -1,4 +1,4 @@
-# Windows x64, Python 3.12. Versions from the working report environment.
+# Python 3.12; verified on Windows x64 and macOS arm64.
 pandas==2.2.2
 numpy==2.4.2
 openpyxl==3.1.5

@@ -38,16 +38,41 @@ def digest_file(path: Path) -> str:
 
 def safe_target(name: str, root: Path = ROOT) -> Path:
     portable = PurePosixPath(name)
-    if portable.is_absolute() or ".." in portable.parts or "\\" in name or ":" in name:
+    if not portable.parts or portable.is_absolute() or ".." in portable.parts or "\\" in name or ":" in name:
         raise ValueError(f"Unsafe archive member: {name}")
-    target = (root / name).resolve()
-    if target == root.resolve() or not target.is_relative_to(root.resolve()):
+    allowed_root = root.resolve()
+    local_path = ROOT / PROFILE["local_runtime_path"]
+    if root == ROOT and local_path.is_file():
+        local = json.loads(local_path.read_text(encoding="utf-8"))
+        data_directory = local.get("runtime_data_directory")
+        if data_directory and portable.parts[0] in {"processed", "external_data", "outputs"}:
+            allowed_root = Path(data_directory).expanduser().resolve() / portable.parts[0]
+            target = (allowed_root / Path(*portable.parts[1:])).resolve()
+        else:
+            target = (root / name).resolve()
+    else:
+        target = (root / name).resolve()
+    if target == allowed_root or not target.is_relative_to(allowed_root):
         raise ValueError(f"Archive member escapes project: {name}")
     return target
 
 
 def download_asset(asset: dict, output: Path | None = None) -> str:
     """Stream a private asset using gh authentication, optionally to disk."""
+    local_path = ROOT / PROFILE["local_runtime_path"]
+    local = json.loads(local_path.read_text(encoding="utf-8")) if local_path.is_file() else {}
+    proxy = local.get("public_release_download_prefix")
+    if proxy:
+        if json.loads(gh("api", f"repos/{PROFILE['repository']}"))["private"]:
+            raise RuntimeError("Never send private repository downloads through a public proxy.")
+        if output is None:
+            raise ValueError("Proxy download requires a local target.")
+        subprocess.run(["curl", "--fail", "--location", "--retry", "3", "--connect-timeout", "15",
+                        "--max-time", "1800", "--output", str(output),
+                        proxy + asset["browser_download_url"]], check=True, capture_output=True)
+        if output.stat().st_size != asset["size"]:
+            raise RuntimeError(f"Asset size mismatch: {asset['name']}")
+        return digest_file(output)
     proc = subprocess.Popen(
         ["gh", "api", f"repos/{PROFILE['repository']}/releases/assets/{asset['id']}",
          "-H", "Accept: application/octet-stream"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,

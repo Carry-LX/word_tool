@@ -1,6 +1,165 @@
 # word_tool 当前交接说明
 
-最近人工核查日期：2026-10-21；本目录初始化于 2026-10-19。后续更新请同时记录日期和证据文件。
+## 2026-12-24 本地工作台端口调整为 8776
+
+用户在 Microsoft Edge 打开 `http://127.0.0.1:8766` 时，旧标签页仍显示另一个本地
+舆情项目（`/Users/lx/Documents/person/spider/web/index.html`）；两个项目先后使用
+了同一端口，浏览器保留了旧页面。已将 `configs/runtime/agent_runtime_profile.json`
+的 `web_demo.port` 改为 `8776`，并同步更新当前文档中的入口地址。
+
+已在 Edge 新标签页验证 `http://127.0.0.1:8776` 显示“学科报告工作台”，能读到
+47 份已检查报告、46 个学科选项、23 份完整抽查池和既有环境科学与工程成功任务。
+另修复首页条件缓存：`run_demo_dashboard.py` 对 `/` 禁用条件 GET 并返回
+`Cache-Control: no-store`，已验证携带未来 `If-Modified-Since` 和旧 ETag 仍返回
+`200` 与当前工作台 HTML，避免本机端口复用时浏览器继续展示上一项目的缓存页。
+后续本机统一使用 8776；历史 8766 的检查记录保留原文。
+
+## 2026-12-24 Word 快速保存与后台分页更新
+
+用户反馈在线编辑导出保存太慢。实测原同步链路约 8.6 秒：文字修改约 0.05 秒、LibreOffice 更新目录约 3.6 秒、整份 24 页渲染与 QA 约 4.9 秒，慢点集中在目录更新和整份渲染。
+
+- `report_editor_save` 改为快速路径：应用文字修改、写入新版本 DOCX 和统一字体后立即更新任务状态，把新 DOCX 作为下载文件；旧分页预览暂时保留，返回 `fast_saved=true` 和 `editor_finalize.status=updating`。正常响应约 0.16 秒。
+- 后台线程执行 LibreOffice 目录更新、整份渲染与 QA，完成后把 `state.editor_finalize` 置为 `ready`，将任务报告切到新版本的分页预览；若期间已有更新版本保存，旧线程自动放弃写回。后台失败时保留已保存 DOCX，并在状态中返回明确错误。
+- 前端保存后立即提示“已保存，正在后台更新分页预览”，轮询任务状态；后台完成自动刷新真实分页并提示“已保存为 vN，真实分页预览已更新”。若用户在后台更新期间继续输入，只刷新左侧分页，不重置右侧未保存文字。
+- 验证：隔离副本上的后端保存响应 0.157 秒、后台完成 8.86 秒、24 页 QA pass；浏览器端到端保存约 0.23 秒进入快速保存状态，约 9.17 秒后台完成并自动刷新预览；`check_demo_dashboard.py` 通过。
+
+## 2026-12-24 多页面 Agent 工作台导航
+
+用户反馈一页展示完需要反复滚动、内容分类不清晰，要求按 Agent 系统重整为多页面导航。已完成左侧固定导航和四个独立路由，原有功能与接口保留，只调整信息架构：
+
+- `/overview`：总览，展示当前 Agent 状态、最近任务、已检查报告数、可生成学科数、完整抽查池、当前图表节点数和模块入口；
+- `/generate`：任务运行，选择学科、启动任务、查看六个执行阶段、结果区与运行日志；
+- `/charts`：图表解析，逐项节点列表、单张图表预览、真实数据预览、图表看点与按需 AI 解读；
+- `/reports`：报告审阅，当前报告、分页预览、Word 下载、在线编辑与随机样例。
+
+实现集中在 `frontend/demo/index.html`、`frontend/demo/workspace.css` 和 `frontend/demo/app.js` 的客户端路由；`run_demo_dashboard.py` 为四个路径都返回同一入口 HTML，支持直接访问和刷新。移动端导航改为顶部横向可滚动条，图表列表限制高度并内部滚动，避免页面被长列表拖长。验证 `scripts/check_demo_dashboard.py` 通过，新增覆盖 `multi_page_navigation`、`deep_links`、`mobile_width`；桌面截图在 `outputs/web_demo_validation/overview-desktop.png`、`generate-desktop.png`、`charts-desktop.png`、`reports-desktop.png`，手机截图在 `dashboard-mobile.png`。
+
+## 2026-12-24 图表逐项展示、AI 解读与 Word 在线编辑
+
+本轮把“图表分析”从一次性展示全部图片，改为可逐项查看的节点与结果，并为当前报告增加在线编辑和版本化导出。
+
+- 新增 `scripts/demo_artifacts.py`：从每个素材目录读取真实 CSV、spec、readiness 与 narrative bundle，输出数据摘要、真实数据预览和预览 URL；没有 `state.artifacts` 的旧任务会从磁盘回填，已有任务无需重跑。`demo_worker.py` 在生成事件中写入 `state.artifacts`，`demo_stage_results.py` 只返回当前 artifact 的预览，不再把所有图片塞进同一节点。
+- 新增逐项 AI 解读入口：`POST /api/jobs/<id>/artifacts/<artifact_id>/analyze`；配置在 `configs/runtime/web_demo_profile.json` 的 `chart_ai`，继承 `word_pipeline.narrative_llm` 的 provider/base_url/model/api_key_env。当前 `enabled=true`、`auto_analyze=false`，点击按钮才调用；没有 `DEEPSEEK_API_KEY` 时返回明确不可用原因，不生成假解读。结果缓存在素材目录的 `ai_analysis.json`；有模型 Key 时对输出中的数字做材料核对，不通过时自动重试修正。
+- 新增 `scripts/demo_document_editor.py` 与 `/api/jobs/<id>/report/editor`、`/save`：编辑器左侧直接显示当前 DOCX 的真实 Word 分页渲染（页数、封面、页眉页脚、缩进与版式与导出一致），右侧按标题、正文、图注或表格分组编辑文字；图片只读。修改后复制为新版本，保留原报告并按 `document_editor/versions/<stem>_edited_vN.docx` 保存；保存时重新更新目录、统一字体、渲染页面并做 QA，更新任务状态中的当前报告；原文件不覆盖。编辑器不再用连续网页长页模拟 Word。
+- 前端新增“03 / 图表逐项解析”区（逐项节点列表、单图预览、真实数据表、图表看点、AI 解读）与 Word 编辑器对话框；结果审阅区新增“在线编辑 Word”按钮。旧节点结果中的 artifacts 卡片只保留汇总与跳转入口，详细内容由逐项区展示。
+- 验证：`scripts/check_demo_dashboard.py` 通过，新增检查覆盖逐项节点数量、预览 URL、Word 编辑器加载和手机宽度；真实生成了环境科学与工程任务 `c84b8510328348b6a98c6cb39c9c346f`，22 个节点逐个出现（21 个生成、1 个 US News 候选权重跳过），24 页、14 张图；在该任务上实测在线改字保存 v1、恢复原文保存 v2，QA 均为 pass，最终下载文件不含测试文本。AI 解析链路用本地模拟模型验证了 JSON 解析、数字未落地时自动重试和缓存命中；真实模型调用待配置 `DEEPSEEK_API_KEY`。
+
+最近人工核查日期：2026-11-06；本目录初始化于 2026-10-19。后续更新请同时记录日期和证据文件。
+
+## 2026-11-06 ESI 前千分之一学科批量报告
+
+用户要求为同济大学 ESI 前千分之一学科批量生成 Word 报告，提供文件夹与
+压缩包。按源报告表 3 口径共 9 份：8 个前千分之一学科，另加已进入前万分
+之一的工程学（源报告把“前千分之一”记为 9，含前万分之一）。
+
+- 批量入口：`scripts/build_esi_top_one_per_mille_reports.py`；工程学指标
+  配置：`configs/esi_trend/engineering_profile.json`。
+- 6 份主报告由现有完整学科报告走 ESI 修订链路重新生成；地球科学、社会
+  科学总论、工程学生成 ESI 专题报告。
+- 交付目录 `outputs/esi_top1pm_20261106/`：`Word/` 9 份 DOCX、`QA/`
+  9 份检查结果、`README.txt`、`generation_manifest.json`。
+- 压缩包 `outputs/同济大学ESI前千分之一学科Word报告_20261106.zip`，
+  SHA-256 `889e066913f2b9bc8f327a30c786a1791b61dde0e974e9547436611eabe627bc`；
+  解包核对 20 个条目，9 份 DOCX 可正常提取。
+- 9 份报告页数合计 166：环境/生态学 24、材料科学 29、化学 28、计算机
+  科学 27、临床医学 26、药理学与毒理学 27、地球科学 1、社会科学总论 1、
+  工程学 3。
+- 全部报告 QA 为 pass，字体检查 mismatch 为 0，空白页和稀疏页为 0；
+  6 份主报告各 27 条目录页码与实际页一致。
+- 本轮未提交、未推送 Git；工作区原有改动保持原状。
+
+## 2026-11-06 Word 字体统一
+
+用户转达导师要求：生成 Word 的中文统一为宋体，字母数字统一为
+Times New Roman。已在最终 DOCX 层建立统一机制，不再依赖模板各处的
+黑体、仿宋或单独 run 设置。
+
+- 新增 `scripts/report_fonts.py`，统一正文、样式、表格、题注、页眉、
+  页脚、脚注和批注中的 `w:rFonts`；清除主题字体覆盖，补齐文档默认字体
+  和全部样式字体。
+- 字体策略写入 `configs/runtime/agent_runtime_profile.json` 的
+  `word_pipeline.font_policy`。Word QA 新增 `fonts` 硬性检查，
+  不一致时阻止报告通过。
+- Mac 的 LibreOffice 仍在临时渲染副本中把宋体映射为 Songti SC；
+  字段更新和导出后恢复宋体 / Times New Roman，不把 Songti SC
+  写回交付文件。`configs/runtime/macos-fonts.conf` 增加宋体别名。
+- 现有保留报告已统一字体并重新更新目录、渲染。DOCX 字体检查 0 不一致，
+  24 页、27 条目录页码全部匹配；原文件备份在
+  `/Users/lx/Documents/Codex/word_tool-runtime/outputs/mac_portability/backups/`。
+- 使用现有学科素材重新走完整 Word 生成链路，字段更新、字体检查和 QA
+  均为 pass。验证版位于
+  `/Users/lx/Documents/Codex/word_tool-runtime/outputs/mac_portability/font_policy_regeneration/`。
+- 字体验收回执为 `outputs/mac_portability/font_policy_validation.json`。
+  7 项 Mac 平台回归和完整可迁移性检查通过；系统体检仍为 P0/P1 = 0，
+  P2 = 9。
+- 当前统一范围是 Word 可编辑文本与样式。图表和表格图片中的像素文字
+  属于栅格素材，尚未改造成中西文混排字体。
+
+## 2026-10-22 项目熟悉核查
+
+本轮按用户“了解项目”的要求阅读交接、配置、数据契约、QA 说明和主要调用链，
+未重新生成报告或运行全量审计。实际 Git 分支仍为 `codex/mac-portability`，
+已有未提交适配修改保留。本轮仅补充人工交接并刷新自动证据。
+
+- 读取 `outputs/mac_portability/deployment_receipt.json`，确认其记录为 pass；
+  对回执指向的 DOCX/PDF 重新计算 SHA-256，两者均与回执一致。
+  24 页、14 图、27 条目录核查及视觉检查结论沿用原验收，本轮没有重复渲染。
+- 确认 processed/external_data/outputs 三个符号链接指向项目旁正式数据；
+  以只读方式打开 ranking.sqlite，确认现有 7 张表。
+- 本轮访问 `http://127.0.0.1:8766/api/health` 和 `/api/bootstrap` 均连接被拒绝；
+  页面服务当前未启动。需要使用时双击 `start_report_demo.command`。
+- 现有 readiness 记录 P0/P1 为 0，P2 为 9：6 项 CSV 回退、
+  1 项素材完备性提示、2 项遗留代码提示；这是原审计记录，不是本轮重新体检结果。
+- 配置入口存在差异：全局请求为计算机科学与技术 0812，演示默认环境科学与工程
+  0830；全局 narrative_llm 开启，demo_worker 按演示配置关闭。
+  `run_subject_report.py` 另有显式开关覆盖，调用前应确认具体入口。
+
+下一步依用户新任务确定；如继续维护，优先关注旧说明与入口配置差异、
+大型图表/Word 组装模块，以及已披露的数据与素材缺口。
+
+## 2026-10-22 Mac 本机适配
+
+当前执行位置为 `/Users/lx/Documents/Codex/word_tool`，Apple Silicon arm64，
+macOS 26.6，项目独立 Python 3.12.15 `.venv`。分支
+`codex/mac-portability`，基于 `aeedbc01bfff9ed13227e9b739483245a14485d6`。
+本轮用户要求不推送；也没有提交，所有源代码改动仍待用户确认。
+
+正式数据独立存放 `/Users/lx/Documents/Codex/word_tool-runtime`，
+项目 processed/external_data/outputs 为符号链接。Release 三个 Mac 所需组
+64 + 213 + 20,896 文件已逐文件 SHA-256 校验，未下载 windows_tools。
+回执 `.local/runtime-manifest.json`、`.local/restored_groups/`、
+`.local/runtime_restore_receipt.json` 保留。不要删除正式数据或历史报告。
+
+Mac 双击 `start_report_demo.command`；初始化为 `setup_new_computer.command`。
+完整环境与显式变量见 `docs/MAC_DEPLOYMENT.md`、`tools/migration/setup_mac.py`、
+被忽略的 `configs/runtime/local_runtime.json`。当前页面服务监听
+`http://127.0.0.1:8766`。机器重启后需要重新双击启动。
+
+修复 Windows 反斜杠与盘符历史路径、外置数据链接、PATH 分隔符、原生中文字体。
+Windows pywin32/Word COM 和 CMD 入口保留。Mac 使用项目完整 LibreOffice
+的独立 Basic profile 更新目录与域，后续布局处理后再更新一次，
+标准 Documents 链路渲染 PDF/PNG。特别注意：只提取到 PDF 中文不代表
+字形显示正常；本轮已修复缺少中文字体导致的不可见文字。
+目录采用单独紧凑样式，并禁止表格行跨页拆分。
+
+已验证 46 个学科、46 份历史报告索引，真实生成环境科学与工程报告；
+核查记录在 `outputs/mac_portability/` 与 `outputs/web_demo_validation/`。
+7 项平台回归检查、状态并发读写、桌面/手机浏览器预览和下载、随机抽查通过。
+目录 27 条逐项与 PDF 实际章节页匹配，页码域保留。
+最终保留任务 `f9448c3aa9da46d39255205cd2bc09bb`，六阶段成功，
+24 页、14 张图、21 项素材，24 页 PNG 已逐页查看。
+验收回执为 `outputs/mac_portability/deployment_receipt.json`、
+`visual_inspection.json`、`cleanup_receipt.json`。
+本次三个早期测试任务已在保留小型诊断记录后删除；不要继续使用旧任务中的
+20/25 页结果。正式数据恢复分包、LibreOffice 安装 DMG 和测试副本已清理，
+安装后的工具、独立环境、原始模板及全部历史数据保留。
+系统体检目前 P0/P1 为 0，9 个 P2 为已有 CSV 回退、可选素材缺口及遗留脚本风险。
+体检已纳入真实 demo_worker 状态，不再把缺少历史 report_agent 摘要误判为阻塞。
+Windows 上真实 Word COM 未在这台 Mac 重测。
+
+旧说明中的“私有仓库”为历史记录，GitHub 当前实际为 public；
+本轮没有修改仓库可见性。网络直连下载不稳定，公开数据通过 ghfast.top
+转发后仍按官方摘要校验，未向转发站发送凭证。Git origin 已是官方地址。
 
 ## 项目目标与当前阶段
 
@@ -18,7 +177,7 @@
 
 界面显示六个节点：数据检查、学科解析、来源决策、图表分析、Word 组装、渲染核查。一次运行一个报告任务。单次任务数据位于 `outputs/web_demo_runs/<job_id>/`，请求快照注入工作进程，不改全局学科请求。
 
-## 现在怎么运行
+## Windows 历史运行方式
 
 双击根目录 `start_report_demo.cmd`，默认使用 `E:\conda_envs\graph-rag\python.exe`，本地地址为 `http://127.0.0.1:8766`。
 
@@ -75,3 +234,10 @@
 当前用户授权的 GitHub 迁移工作已交付。先读取本目录、迁移文档和用户下一项要求；新电脑按初始化入口恢复运行环境与数据。若继续演示工作，先看本机已有 GIF/MP4 与检查结果；若修改跨学科、数据治理或可维护性逻辑，按项目规则运行 `scripts/audit_agent_system_readiness.py` 并检查 P0/P1，再生成 Word。
 
 涉及界面或录屏时，按文档执行相应 dashboard、state I/O、recording、video 检查，避免重新运行真实任务造成重复。提交前先向用户总结文件和变更并取得确认；只做本地备份，不主动 push。
+
+## 2026-11-28 演示文稿扩展版
+
+- 用户提供 `演示文稿1.pptx`，要求沿用原风格补充 2–3 页特色/能力内容。
+- 根据反馈，新增页改为复用真实项目产物：同济大学环境科学与工程 2026 排名概览、2021–2026 排名历史趋势、软科前 200 内地高校分项指标相对表现。
+- 最终文件：`slides_work/output/演示文稿1_扩展版_数据可视化.pptx`，共 6 页；源文件未覆盖。
+- 结构校验、字体校验、Artifact Tool 回读和最终渲染均通过；校验回执：`slides_work/.codex-finalizer-data/演示文稿1_扩展版_数据可视化.validation.json`。

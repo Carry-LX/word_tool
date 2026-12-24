@@ -30,10 +30,32 @@ def main() -> None:
         except Exception as error:
             preview = {"title": "结果预览暂不可用", "summary": str(error), "preview_error": str(error)}
             write_json(directory / f"preview_error_{stage}.json", preview)
-        if stage == "artifacts" and metrics.get("artifact_id") and metrics.get("artifact_status") == "generated":
-            message = f"已生成：{preview['title']}"
+        artifact_id = metrics.get("artifact_id")
+        artifact_status = metrics.get("artifact_status")
+        if stage == "artifacts" and artifact_id:
+            if previews.run_dir:
+                state["artifact_run_dir"] = str(previews.run_dir)
+            if artifact_status == "generated":
+                message = f"已生成：{preview['title']}"
+            elif artifact_status == "skipped":
+                message = f"已跳过：{metrics.get('artifact_label') or preview['title']}"
+            elif artifact_status == "error":
+                message = f"生成失败：{preview['title']}"
+            entries = state.setdefault("artifacts", [])
+            existing = next((row for row in entries if isinstance(row, dict) and row.get("id") == artifact_id), None)
+            if existing is None:
+                existing = {"id": artifact_id, "order": len(entries) + 1}
+                entries.append(existing)
+            existing.update({
+                "label": metrics.get("artifact_label") or preview.get("title") or artifact_id,
+                "type": "chart" if str(artifact_id).startswith("figure_") else "table",
+                "status": artifact_status or existing.get("status") or "running",
+                "message": message,
+                "elapsed_seconds": metrics.get("artifact_elapsed_seconds"),
+                "rows": metrics.get("artifact_rows"),
+            })
         public_metrics = {key: value for key, value in metrics.items()
-                          if key not in {"run_dir", "matched_sources", "source_rows", "artifact_output_dir", "docx_path"}}
+                          if key not in {"run_dir", "matched_sources", "source_rows", "artifact_output_dir", "docx_path", "artifact_reason"}}
         sequence += 1
         for node in state["stages"]:
             if node["id"] == stage:

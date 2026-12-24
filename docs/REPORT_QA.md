@@ -20,6 +20,7 @@ The gate checks:
 - latest Word report exists for each expected report subject
 - coverage row count and report-basis count are explicitly recorded
 - Word QA status is `pass` or `pass_with_warnings`
+- all editable Chinese text uses `宋体` and all Latin letters/digits use `Times New Roman`
 - no blank rendered pages
 - no sparse rendered pages
 - missing-data lineage review has no pipeline or raw utilization issues
@@ -43,6 +44,13 @@ The important fields are:
 - `render.page_count`
 - `render.blank_pages`
 - `render.sparse_pages`
+- `fonts.status`
+- `fonts.mismatch_count`
+
+Font policy is configured in `configs/runtime/agent_runtime_profile.json`
+under `word_pipeline.font_policy`. The final DOCX must retain these font names.
+macOS may substitute Songti SC only inside the disposable renderer; that
+substitution must not be written back to the delivered document.
 
 ## Warning Policy
 

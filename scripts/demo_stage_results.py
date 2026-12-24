@@ -68,12 +68,24 @@ class StageResults:
                     with path.open(encoding="utf-8-sig", newline="") as handle:
                         self.labels = {row["artifact_id"]: row["label"] for row in csv.DictReader(handle)}
             images = []
-            for output in self.completed:
+            preview_outputs = [directory] if directory and metrics.get("artifact_id") else self.completed
+            for output in preview_outputs:
                 path = next((output / name for name in ["chart.png", "table.png"] if (output / name).is_file()), None)
                 if path:
                     images.append(image_item(path, self.labels.get(output.name, "分析素材")))
-            base.update(title=self.labels.get(metrics.get("artifact_id"), "图表与分析素材"), summary="每完成一项素材，就展示其真实输出。",
-                        images=images[-8:], stats=[{"label": "已完成素材", "value": len(self.completed)}, {"label": "已生成预览", "value": len(images)}])
+            artifact_id = metrics.get("artifact_id")
+            if artifact_id:
+                stats = [{"label": "数据行数", "value": metrics.get("artifact_rows", 0)},
+                         {"label": "已完成素材", "value": len(self.completed)}]
+                if metrics.get("artifact_elapsed_seconds") is not None:
+                    stats.append({"label": "绘制耗时(秒)", "value": metrics.get("artifact_elapsed_seconds", 0)})
+                base.update(title=self.labels.get(artifact_id, "图表与分析素材"),
+                            summary=metrics.get("artifact_reason") or "每个图表独立生成、独立预览，可在下方逐项查看与 AI 解读。",
+                            images=images, stats=stats)
+            else:
+                base.update(title="图表与分析素材", summary="逐项绘制结果汇总。",
+                            images=images[-6:], stats=[{"label": "已完成素材", "value": len(self.completed)}, {"label": "已生成预览", "value": len(images)}])
+            base["artifact_type"] = "chart" if str(metrics.get("artifact_id") or "").startswith("figure_") else "table"
             if directory:
                 path = next((directory / name for name in ["table_matrix.csv", "table_data.csv", "chart_data.csv"] if (directory / name).is_file()), None)
                 if path:

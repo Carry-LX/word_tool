@@ -15,6 +15,8 @@ from docx import Document
 from docx.oxml.ns import qn
 from PIL import Image, ImageStat
 
+import report_fonts
+
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 
@@ -240,22 +242,13 @@ def numeric_page_key(path: Path) -> int:
 
 
 def render_environment() -> dict[str, str]:
-    env = os.environ.copy()
-    wrapper_dir = r"E:\tools\codex-bin"
-    path_key = next((key for key in env if key.lower() == "path"), "Path")
-    path_parts = [
-        part
-        for part in env.get(path_key, "").split(";")
-        if part and part.rstrip("\\").lower() != r"e:\tools\libreoffice\program"
-    ]
-    portable_bins = [PROJECT_DIR / ".local/bin", PROJECT_DIR / ".local/tools/poppler/bin"]
-    env[path_key] = ";".join([*(str(p) for p in portable_bins if p.is_dir()), wrapper_dir, *path_parts])
-    env["Path"] = env[path_key]
-    env["PATH"] = env[path_key]
-    return env
+    from platform_runtime import render_environment as environment
+    return environment()
 
 
 def run_render(docx_path: Path, output_dir: Path) -> dict[str, Any]:
+    docx_path = docx_path.resolve()
+    output_dir = output_dir.resolve()
     render_dir = output_dir / "rendered_pages"
     render_dir.mkdir(parents=True, exist_ok=True)
     for stale in list(render_dir.glob("page-*.png")) + list(render_dir.glob("*.pdf")):
@@ -324,19 +317,27 @@ def audit_docx(docx_path: Path, output_dir: Path | None = None, render: bool = E
 
     payload["zip"] = inspect_zip(docx_path)
     payload["structure"] = inspect_docx_structure(docx_path)
+    payload["fonts"] = report_fonts.audit_docx_fonts(docx_path)
     if render:
         payload["render"] = run_render(docx_path, output_dir)
     else:
         payload["render"] = {"status": "skipped", "reason": "render_disabled"}
     warnings = []
-    for section in ("zip", "structure", "render"):
+    for section in ("zip", "structure", "fonts", "render"):
         warnings.extend(payload.get(section, {}).get("warnings", []))
+    if payload["fonts"].get("status") == "fail":
+        warnings.append("font_policy_mismatch")
     if payload["render"].get("status") == "warning":
         warnings.append("render_completed_with_warnings")
     if payload["render"].get("status") == "skipped":
         warnings.append("render_skipped")
     payload["warnings"] = warnings
-    hard_fail = payload["zip"]["status"] == "fail" or payload["structure"]["status"] == "fail" or payload["render"]["status"] == "fail"
+    hard_fail = (
+        payload["zip"]["status"] == "fail"
+        or payload["structure"]["status"] == "fail"
+        or payload["fonts"]["status"] == "fail"
+        or payload["render"]["status"] == "fail"
+    )
     payload["overall_status"] = "fail" if hard_fail else "pass_with_warnings" if warnings else "pass"
     write_json(output_dir / "word_qa_report.json", payload)
     lines = [
@@ -348,6 +349,8 @@ def audit_docx(docx_path: Path, output_dir: Path | None = None, render: bool = E
         f"- paragraph_count: {payload['structure'].get('paragraph_count', '')}",
         f"- table_count: {payload['structure'].get('table_count', '')}",
         f"- media_count: {payload['zip'].get('media_count', '')}",
+        f"- font_policy: {payload['fonts'].get('status', '')}",
+        f"- font_mismatch_count: {payload['fonts'].get('mismatch_count', '')}",
         f"- render_status: {payload['render'].get('status', '')}",
         f"- page_count: {payload['render'].get('page_count', '')}",
         f"- warning_count: {len(warnings)}",

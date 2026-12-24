@@ -2,21 +2,90 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="同济大学学科报告生成、流程查看与报告审阅工作台">
-<title>学科报告工作台</title><link rel="stylesheet" href="/assets/app.css"><link rel="stylesheet" href="/assets/preview.css"><link rel="stylesheet" href="/assets/stage-results.css">
+<meta name="description" content="同济大学学科报告 Agent 工作台">
+<title>学科报告 Agent</title>
+<link rel="stylesheet" href="/assets/app.css"><link rel="stylesheet" href="/assets/preview.css"><link rel="stylesheet" href="/assets/stage-results.css"><link rel="stylesheet" href="/assets/artifact-editor.css"><link rel="stylesheet" href="/assets/workspace.css">
 </head>
 <body>
-<header class="topbar"><a class="brand" href="/" aria-label="学科报告工作台首页"><span class="brand-mark" aria-hidden="true">研</span><span>学科报告工作台<small>SUBJECT RESEARCH · REPORTS</small></span></a><nav aria-label="主导航"><a href="#workflow" class="active">生成报告</a><a href="#review">结果审阅</a></nav><div class="local"><i></i> 本机运行</div></header>
-<main>
-<section class="intro"><div><p class="eyebrow" id="university">学科发展分析</p><h1>学科发展分析报告生成与审阅</h1><p class="intro-text">选择学科，运行分析流程，在线审阅生成的 Word。</p></div><div class="intro-number"><strong id="report-count">—</strong><span>份已检查报告</span></div></section>
-<div id="notice" class="notice" role="alert" hidden></div>
-<section id="workflow" class="workspace" aria-labelledby="flow-title">
+<div class="app-shell">
+  <aside class="sidebar" aria-label="主导航">
+    <a class="side-brand" href="/overview" data-route="overview" aria-label="学科报告 Agent 首页">
+      <span class="side-brand-mark" aria-hidden="true">研</span><span><strong>学科报告 Agent</strong><small>RESEARCH ORCHESTRATOR</small></span>
+    </a>
+    <div class="side-section-label">工作空间</div>
+    <nav class="side-nav" aria-label="功能导航">
+      <a class="nav-item" href="/overview" data-route="overview"><span class="nav-no">01</span><span class="nav-copy"><strong>总览</strong><small>状态、任务与快捷入口</small></span><span class="nav-arrow" aria-hidden="true">→</span></a>
+      <a class="nav-item" href="/generate" data-route="generate"><span class="nav-no">02</span><span class="nav-copy"><strong>任务运行</strong><small>选学科、执行六阶段并查看日志</small></span><span class="nav-arrow" aria-hidden="true">→</span></a>
+      <a class="nav-item" href="/charts" data-route="charts"><span class="nav-no">03</span><span class="nav-copy"><strong>图表解析</strong><small>逐图预览、数据看点与 AI 解读</small></span><span class="nav-arrow" aria-hidden="true">→</span></a>
+      <a class="nav-item" href="/reports" data-route="reports"><span class="nav-no">04</span><span class="nav-copy"><strong>报告审阅</strong><small>查看、下载、在线编辑并导出</small></span><span class="nav-arrow" aria-hidden="true">→</span></a>
+    </nav>
+    <div class="sidebar-agent">
+      <div class="agent-chip"><span class="live-dot"></span><div><strong>本机 Agent</strong><span id="sidebar-agent-status">待命</span></div></div>
+      <a class="sidebar-new" href="/generate" data-route="generate">＋ 新建报告任务</a>
+    </div>
+    <div class="sidebar-foot">同济大学 · 学科发展分析<br>本地研究工作台</div>
+  </aside>
+  <div class="workspace-shell">
+    <header class="workspace-header">
+      <div class="workspace-heading"><span class="page-kicker" id="page-kicker">Agent 系统</span><h1 id="page-title">总览</h1><p id="page-description">查看 Agent 状态、最近任务和快捷入口。</p></div>
+      <div class="header-status"><span class="live-dot"></span><span id="topbar-status">本机运行</span></div>
+    </header>
+    <div id="notice" class="notice" role="alert" hidden></div>
+    <main class="workspace-main">
+      <section class="app-page overview-page" data-page="overview" aria-label="工作台总览">
+        <div class="overview-hero">
+          <div class="overview-hero-copy">
+            <p class="eyebrow" id="university">学科发展分析</p>
+            <h2>围绕一个学科目标，完成从数据到 Word 的整条链路</h2>
+            <p>Agent 负责组织和追踪分析流程；你可以在独立工作区里启动任务、逐图查看解析、审阅并修改最终报告。</p>
+            <div class="overview-actions"><a class="primary" href="/generate" data-route="generate">新建报告任务 <span aria-hidden="true">↗</span></a><a class="secondary" href="/charts" data-route="charts">查看图表节点</a></div>
+          </div>
+          <div class="agent-pulse-card"><span class="section-no">CURRENT AGENT</span><div class="agent-state-line"><span class="live-dot"></span><strong id="overview-agent-state">待命</strong></div><p id="overview-agent-desc">选择学科后，Agent 将依次运行六个阶段。</p><div class="agent-mini-stats"><span>46 个学科目录</span><span>逐图表节点</span><span>Word 质量检查</span></div></div>
+        </div>
+        <div class="overview-stats">
+          <div class="overview-stat"><span>已检查报告</span><strong id="report-count">—</strong><small>可预览与下载</small></div>
+          <div class="overview-stat"><span>可生成学科</span><strong id="overview-subject-count">—</strong><small>来自当前目录</small></div>
+          <div class="overview-stat"><span>完整抽查池</span><strong id="overview-sample-count">—</strong><small>已通过页面检查</small></div>
+          <div class="overview-stat"><span>当前图表节点</span><strong id="overview-chart-count">—</strong><small>图表与表格独立呈现</small></div>
+        </div>
+        <div class="overview-grid">
+          <section class="overview-panel latest-panel"><div class="panel-head"><div><span class="section-no">LATEST RUN</span><h3>最近一次任务</h3></div><span id="overview-latest-badge" class="badge">—</span></div><h4 id="overview-latest-subject">—</h4><p id="overview-latest-meta" class="quiet">—</p><div class="latest-metrics"><div><strong id="overview-latest-pages">—</strong><span>报告页数</span></div><div><strong id="overview-latest-artifacts">—</strong><span>图表 / 表格节点</span></div></div><div class="panel-actions"><a class="secondary" href="/charts" data-route="charts">查看图表解析</a><a class="secondary" href="/reports" data-route="reports">进入报告审阅</a></div></section>
+          <section class="overview-panel modules-panel"><div class="panel-head"><div><span class="section-no">WORKSPACES</span><h3>工作模块</h3></div></div><a class="module-link" href="/generate" data-route="generate"><span class="module-no">01</span><span class="module-copy"><strong>任务运行</strong><small>选择学科，观察 Agent 六阶段执行与日志</small></span><span class="module-arrow">→</span></a><a class="module-link" href="/charts" data-route="charts"><span class="module-no">02</span><span class="module-copy"><strong>图表解析</strong><small>逐图查看真实数据、看点并触发 AI 解读</small></span><span class="module-arrow">→</span></a><a class="module-link" href="/reports" data-route="reports"><span class="module-no">03</span><span class="module-copy"><strong>报告审阅</strong><small>分页预览、下载、在线编辑并重新导出</small></span><span class="module-arrow">→</span></a></section>
+        </div>
+      </section>
+      <section class="app-page generate-page" data-page="generate" aria-label="任务运行" hidden>
+        <section id="workflow" class="workspace" aria-labelledby="flow-title">
 <aside class="setup"><span class="section-no">01 / 设置任务</span><h2>生成一份学科报告</h2><label for="subject">目标学科</label><select id="subject" disabled><option>正在读取学科列表…</option></select><div id="subject-details" class="subject-details"></div><div id="esi-note" class="esi-note" hidden>含 ESI 前千分之一发展趋势</div><button id="start" class="primary" disabled><span>开始生成报告</span><span aria-hidden="true">↗</span></button><p class="setup-note">将依次生成图表、组装 Word 并检查页面。完成后自动抽查 3 份完整报告。</p><div class="setup-bottom"><span>报告内容</span><p>国际排名 · 同类对标 · 论文分析<br>发展潜力与建议</p></div></aside>
 <div class="pipeline"><div class="section-header"><div><span class="section-no">02 / 分析流程</span><h2 id="flow-title">从数据到 Word 的六个步骤</h2></div><span id="job-badge" class="badge">等待开始</span></div><div class="pipeline-body"><div id="nodes" class="nodes" aria-label="报告生成进度"></div><aside class="stage-result" aria-labelledby="stage-result-title"><div class="stage-result-head"><span id="stage-result-label">节点结果</span><button id="follow-stage" class="follow-stage" aria-pressed="true">跟随运行 ●</button></div><div id="stage-result-content"><div class="stage-empty"><span aria-hidden="true">↗</span><h3 id="stage-result-title">当前步骤的结果会显示在这里</h3><p>查看匹配记录、分析图表和生成后的报告页面。</p></div></div></aside></div><div class="activity"><div class="activity-icon" id="activity-icon" aria-hidden="true">→</div><div class="activity-copy"><strong id="activity-title">准备开始</strong><p id="activity-message">选定学科后，点击左侧按钮运行。</p></div><time id="elapsed">00:00</time></div><details class="events"><summary>查看运行记录 <span id="event-count">0 条</span></summary><ol id="event-list"></ol><a id="log-link" hidden>下载完整运行日志</a></details></div>
 </section>
-<section id="review" class="review-section" aria-labelledby="review-title"><div class="review-heading"><div><span class="section-no">03 / 结果审阅</span><h2 id="review-title">生成之后，直接看报告</h2></div><span class="quiet" id="review-hint">完整页面预览 · Word 下载</span></div><div class="review-grid"><article class="current-report"><div class="report-head"><span id="current-label" class="label">已验收报告示例</span><span id="current-pages" class="quiet"></span></div><div class="current-body"><button class="page-cover" id="current-cover" disabled aria-label="打开报告预览"><div class="empty-page">报告页面</div></button><div class="report-copy"><span id="current-code" class="quiet">—</span><h3 id="current-name">正在读取报告</h3><p id="current-meta" class="meta"></p><div id="current-tags" class="tags"></div><div class="report-actions"><button id="preview" class="secondary" disabled>打开页面预览 <span aria-hidden="true">↗</span></button><a id="download" class="text-link" hidden>下载 Word ↓</a></div><p id="current-status" class="quiet">从已通过检查的报告中展示示例。</p></div></div></article><aside class="sample-panel"><div class="sample-head"><div><h3>随机抽查</h3><p id="sample-rule">从较完整的已验收报告中抽取。</p></div><button id="sample" class="small-button" disabled>换一组 ↻</button></div><div id="samples" class="samples"><p class="quiet">正在准备抽查池…</p></div><p id="sample-pool" class="sample-foot"></p></aside></div></section>
+      </section>
+      <section class="app-page charts-page" data-page="charts" aria-label="图表解析" hidden>
+        <div id="charts-empty" class="empty-panel" hidden><span class="empty-symbol">↗</span><h3>当前还没有图表节点</h3><p>先在“任务运行”里生成一份报告，图表会在这里逐个出现。</p><a class="primary" href="/generate" data-route="generate">新建报告任务</a></div>
+        <section id="artifact-explorer" class="artifact-explorer" aria-labelledby="artifact-explorer-title" hidden>
+  <div class="review-heading"><div><span class="section-no">03 / 图表逐项解析</span><h2 id="artifact-explorer-title">每一张图表，独立呈现</h2></div><span class="quiet" id="artifact-progress"></span></div>
+  <div class="artifact-layout">
+    <aside class="artifact-list-panel" aria-label="图表节点列表"><div id="artifact-list" class="artifact-list"></div></aside>
+    <article class="artifact-detail" id="artifact-detail" aria-live="polite">
+      <div class="artifact-detail-head"><div><span class="label" id="artifact-detail-type">图表</span><h3 id="artifact-detail-title">选择一项图表</h3></div><span class="artifact-node-index" id="artifact-detail-index"></span></div>
+      <figure class="artifact-figure" id="artifact-figure"><img id="artifact-image" alt="图表预览"><div class="artifact-image-placeholder" id="artifact-image-placeholder">该素材尚未生成预览</div></figure>
+      <div class="artifact-detail-grid">
+        <section class="artifact-card artifact-overview"><h4>图表看点</h4><p id="artifact-summary"></p><ul id="artifact-highlights" class="artifact-highlights"></ul></section>
+        <section class="artifact-card artifact-data"><h4>真实数据预览 <span id="artifact-data-count" class="quiet"></span></h4><div class="artifact-table-wrap"><table id="artifact-data-table" class="artifact-data-table"></table></div></section>
+        <section class="artifact-card artifact-ai"><div class="artifact-ai-head"><div><h4>AI 解读</h4><span class="quiet" id="artifact-ai-status">尚未生成</span></div><button id="artifact-analyze" class="secondary" type="button">AI 解析这张图</button></div><div id="artifact-ai-content" class="artifact-ai-content"><p class="quiet">点击后，AI 将只依据这张图的真实数据和口径，解释它展示了什么、有哪些关键发现以及如何理解。</p></div></section>
+      </div>
+    </article>
+  </div>
+</section>
+      </section>
+      <section class="app-page reports-page" data-page="reports" aria-label="报告审阅" hidden>
+        <section id="review" class="review-section" aria-labelledby="review-title"><div class="review-heading"><div><span class="section-no">04 / 结果审阅</span><h2 id="review-title">生成之后，直接看报告</h2></div><span class="quiet" id="review-hint">完整页面预览 · Word 下载</span></div><div class="review-grid"><article class="current-report"><div class="report-head"><span id="current-label" class="label">已验收报告示例</span><span id="current-pages" class="quiet"></span></div><div class="current-body"><button class="page-cover" id="current-cover" disabled aria-label="打开报告预览"><div class="empty-page">报告页面</div></button><div class="report-copy"><span id="current-code" class="quiet">—</span><h3 id="current-name">正在读取报告</h3><p id="current-meta" class="meta"></p><div id="current-tags" class="tags"></div><div class="report-actions"><button id="preview" class="secondary" disabled>打开页面预览 <span aria-hidden="true">↗</span></button><button id="edit-docx" class="secondary" hidden>在线编辑 Word</button><a id="download" class="text-link" hidden>下载 Word ↓</a></div><p id="current-status" class="quiet">从已通过检查的报告中展示示例。</p></div></div></article><aside class="sample-panel"><div class="sample-head"><div><h3>随机抽查</h3><p id="sample-rule">从较完整的已验收报告中抽取。</p></div><button id="sample" class="small-button" disabled>换一组 ↻</button></div><div id="samples" class="samples"><p class="quiet">正在准备抽查池…</p></div><p id="sample-pool" class="sample-foot"></p></aside></div></section>
 </main>
-<footer><span>学科发展分析 · 本地报告工作流</span><span>ESI 模块沿用已确认的 6 个学科对应关系</span></footer>
+      </section>
+    </main>
+    <footer class="workspace-footer"><span>学科报告 Agent · 本地研究工作台</span><span>ESI 模块沿用已确认的 6 个学科对应关系</span></footer>
+  </div>
+</div>
 <dialog id="viewer" aria-labelledby="viewer-title"><div class="viewer-top"><div><span id="viewer-origin" class="label"></span><h2 id="viewer-title">报告预览</h2></div><div class="viewer-top-actions"><a id="viewer-download" class="secondary">下载 Word ↓</a><button id="close-viewer" class="icon-button" aria-label="关闭报告预览">×</button></div></div><div class="viewer-controls"><div class="tabs" role="tablist" aria-label="预览类型"><button id="pages-tab" role="tab" aria-selected="true">Word 页面</button><button id="charts-tab" role="tab" aria-selected="false">分析图表</button></div><div class="pager"><button id="previous" class="icon-button" aria-label="上一页">←</button><label for="page-number" class="sr-only">页码</label><input id="page-number" type="number" min="1" value="1"><span id="page-total">/ —</span><button id="next" class="icon-button" aria-label="下一页">→</button><button id="last-page" class="small-button">末页建议</button><button id="fit-page" class="small-button">放大阅读</button></div></div><div class="viewer-body"><aside id="thumbnails" class="thumbnails" aria-label="页面缩略图"></aside><div id="image-stage" class="image-stage fit-page"><img id="page-image" alt="报告页面"><p id="image-state" role="status"></p></div></div></dialog>
+<dialog id="editor-dialog" class="editor-dialog" aria-labelledby="editor-title"><div class="editor-top"><div><span class="label">Word 编辑器</span><h2 id="editor-title">在线编辑报告</h2><p class="quiet" id="editor-status">正在准备文档…</p></div><div class="editor-top-actions"><span class="quiet" id="editor-version"></span><button id="save-document" class="primary editor-save" type="button" disabled>保存并导出 Word</button><button id="close-editor" class="icon-button" aria-label="关闭 Word 编辑器">×</button></div></div><div class="editor-tip">左侧是 Word 实际分页渲染；在右侧修改正文或表格文字，保存后更新真实分页预览并导出新版本。图片、页眉页脚和整体版式保持原样。</div><div class="editor-body"><section class="editor-preview-pane" aria-label="真实 Word 分页预览"><div class="editor-pane-head"><div><strong>真实 Word 分页</strong><span class="quiet" id="editor-preview-meta"></span></div><div class="editor-pager"><button id="editor-prev" class="icon-button" type="button" aria-label="上一页">←</button><span id="editor-page-indicator">1 / 1</span><button id="editor-next" class="icon-button" type="button" aria-label="下一页">→</button><button id="editor-fit" class="small-button" type="button">查看整页</button></div></div><div class="editor-preview-stage" id="editor-preview-stage"><img id="editor-page-image" alt="Word 页面预览"></div></section><section class="editor-form-pane" aria-label="文字编辑区"><div class="editor-pane-head"><div><strong>文字编辑</strong><span class="quiet" id="editor-block-summary"></span></div><label class="editor-search-wrap"><span class="sr-only">查找文字</span><input id="editor-search" type="search" placeholder="查找文字"></label></div><div id="editor-blocks" class="editor-blocks" aria-label="文档文字与表格"></div></section></div></dialog>
 <script src="/assets/app.js" defer></script>
 </body></html>

@@ -25,6 +25,7 @@ from lxml import etree
 from PIL import Image
 
 import sanitize_docx_ooxml_namespaces
+import report_fonts
 import report_editorial
 
 
@@ -5490,6 +5491,21 @@ def main() -> None:
         log_rows.extend(replace_embedded_images(rows, TEMPLATE_DOCX, OUTPUT_DOCX))
         log_rows.extend(postprocess_final_document(rows, excluded_rows))
         log_rows.extend(refresh_visible_figure_media(rows, OUTPUT_DOCX))
+    font_policy_result = report_fonts.normalize_docx_fonts(OUTPUT_DOCX)
+    report_fonts.write_font_policy_receipt(OUTPUT_DOCX, font_policy_result)
+    log_rows.append({
+        "slot": "report_font_policy",
+        "artifact_id": "",
+        "operation": "normalize_docx_fonts",
+        "status": font_policy_result.get("status", "unknown"),
+        "chinese_font": font_policy_result.get("chinese_font"),
+        "latin_font": font_policy_result.get("latin_font"),
+        "changed_members": len(font_policy_result.get("changed_members", [])),
+        "rfonts_normalized": font_policy_result.get("rfonts_normalized", 0),
+        "rfonts_added": font_policy_result.get("rfonts_added", 0),
+    })
+    if font_policy_result.get("status") != "ok":
+        raise RuntimeError("Word 中西文字体统一失败，请查看字体检查回执。")
     audit_rows = audit_replacements(rows, OUTPUT_DOCX)
     write_audit_files(audit_rows)
 

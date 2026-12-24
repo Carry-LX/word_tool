@@ -72,17 +72,8 @@ def latest_docx(report_dir: Path) -> Path | None:
 
 
 def render_environment() -> dict[str, str]:
-    env = os.environ.copy()
-    path_key = next((key for key in env if key.lower() == "path"), "Path")
-    parts = [
-        item
-        for item in env.get(path_key, "").split(";")
-        if item and item.rstrip("\\").lower() != r"e:\tools\libreoffice\program"
-    ]
-    env[path_key] = str(SOFFICE_EXE.parent) + os.pathsep + os.pathsep.join(parts)
-    env["Path"] = env[path_key]
-    env["PATH"] = env[path_key]
-    return env
+    from platform_runtime import render_environment as environment
+    return environment()
 
 
 def worker_python() -> str:
@@ -143,6 +134,9 @@ def normalize_docx(docx_path: Path) -> dict[str, Any]:
     if not docx_path.exists():
         row["status"] = "missing_docx"
         return row
+    if sys.platform != "win32":
+        from libreoffice_fields import update_fields
+        return dict(update_fields(docx_path), normalization_backend="libreoffice_basic")
     soffice = SOFFICE_EXE if SOFFICE_EXE.exists() else Path("soffice")
     with tempfile.TemporaryDirectory(prefix="word_open_norm_") as temp_name:
         temp_root = Path(temp_name)

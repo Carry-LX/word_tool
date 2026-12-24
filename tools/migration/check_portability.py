@@ -16,7 +16,10 @@ CHECK_WORD = True
 def main():
     sys.path.insert(0, str(ROOT / "scripts"))
     failures = []
-    for name in ["pandas", "numpy", "openpyxl", "docx", "PIL", "flask", "fitz", "pdf2image", "matplotlib", "pythoncom", "win32com.client"]:
+    modules = ["pandas", "numpy", "openpyxl", "docx", "PIL", "flask", "fitz", "pdf2image", "matplotlib"]
+    if os.name == "nt":
+        modules.extend(["pythoncom", "win32com.client"])
+    for name in modules:
         try:
             importlib.import_module(name)
         except ImportError as error:
@@ -49,7 +52,7 @@ def main():
         failures.append("DOCX render helper is missing.")
     environment = audit_word_report.render_environment()
     import shutil
-    for executable in ["soffice.exe", "pdfinfo.exe", "pdftoppm.exe"]:
+    for executable in [name + (".exe" if os.name == "nt" else "") for name in ["soffice", "pdfinfo", "pdftoppm"]]:
         if not shutil.which(executable, path=environment["PATH"]):
             failures.append(f"Renderer executable missing: {executable}")
     if CHECK_WORD and os.name == "nt":
@@ -60,9 +63,18 @@ def main():
                 winreg.QueryValue(key, None)
         except Exception as error:
             failures.append(f"Microsoft Word COM registration: {error}")
+    elif CHECK_WORD:
+        from platform_runtime import settings, chinese_font
+        if not Path(settings().get("field_update_soffice", "/missing")).is_file():
+            failures.append("Configure a full native LibreOffice for field updates.")
+        try:
+            chinese_font()
+        except FileNotFoundError as error:
+            failures.append(str(error))
     result = {"status": "fail" if failures else "pass", "python": sys.executable,
               "subjects": len(subjects), "catalog_reports": len(reports), "sqlite_tables": table_count,
-              "word_check": "COM registration and Python imports; document automation is checked on generation",
+              "word_check": ("COM registration and Python imports" if os.name == "nt" else
+                             "Native LibreOffice and Chinese font; fields verified on generation"),
               "failures": failures}
     save_json(ROOT / "outputs/github_migration/portability_check.json", result)
     print(json.dumps(result, ensure_ascii=False, indent=2))

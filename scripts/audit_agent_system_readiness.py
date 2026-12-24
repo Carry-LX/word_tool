@@ -319,6 +319,12 @@ def latest_run_summary() -> dict[str, Any]:
         PROJECT_DIR / "outputs" / "subject_agent_runs",
     )
     summaries = sorted(runs_dir.glob("*/agent_run_summary.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    demo_dir = agent_runtime.profile_path(
+        RUNTIME_PROFILE, "web_demo.config_path", PROJECT_DIR / "configs/runtime/web_demo_profile.json")
+    demo_config = json.loads(demo_dir.read_text(encoding="utf-8")) if demo_dir.is_file() else {}
+    demo_runs = agent_runtime.resolve_project_path(demo_config.get("runs_dir", "outputs/web_demo_runs"))
+    summaries.extend(demo_runs.glob("*/subject/*/agent_run_summary.json"))
+    summaries.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     if not summaries:
         return {}
     payload = json.loads(summaries[0].read_text(encoding="utf-8"))
@@ -334,7 +340,25 @@ def latest_report_agent_summary() -> dict[str, Any]:
     )
     summaries = sorted(runs_dir.glob("*/report_agent_summary.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not summaries:
-        return {}
+        config_path = agent_runtime.profile_path(
+            RUNTIME_PROFILE, "web_demo.config_path", PROJECT_DIR / "configs/runtime/web_demo_profile.json")
+        config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.is_file() else {}
+        demo_runs = agent_runtime.resolve_project_path(config.get("runs_dir", "outputs/web_demo_runs"))
+        states = sorted(demo_runs.glob("*/state.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if not states:
+            return {}
+        state_path = states[0]
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        return {
+            "_summary_path": str(state_path), "agent_run_dir": str(state_path.parent),
+            "status": state.get("status"), "orchestrator": "demo_worker",
+            "stages": [dict(name=row["id"], required=True,
+                            status="pass" if row["status"] == "success" else "fail")
+                       for row in state.get("stages", [])],
+            "delivery_gate": {"deliverable": state.get("status") == "success" and
+                              bool(state.get("report", {}).get("pages"))},
+            "outputs": {"word_output_docx": state.get("report", {}).get("docx", "")},
+        }
     payload = json.loads(summaries[0].read_text(encoding="utf-8"))
     payload["_summary_path"] = str(summaries[0])
     return payload
@@ -496,7 +520,7 @@ def audit_latest_run(issues: list[dict[str, Any]]) -> dict[str, Any]:
     artifact_count = int(summary.get("artifact_count", 0) or 0)
     ready_count = int(summary.get("ready_artifact_count", 0) or 0)
     fail_count = int(summary.get("subject_artifact_audit", {}).get("fail_count", 0) or 0)
-    run_dir = Path(str(summary.get("run_dir", ""))) if summary.get("run_dir") else Path()
+    run_dir = agent_runtime.resolve_project_path(summary["run_dir"]) if summary.get("run_dir") else Path()
     decision_summary_path = run_dir / "agent_decision_summary.json" if str(run_dir) else Path()
     source_matrix_path = run_dir / "source_decision_matrix.csv" if str(run_dir) else Path()
     decision_summary: dict[str, Any] = {}
@@ -616,6 +640,7 @@ def audit_report_agent_run(issues: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "summary_path": summary.get("_summary_path", ""),
         "agent_run_dir": summary.get("agent_run_dir", ""),
+        "orchestrator": summary.get("orchestrator", "report_agent"),
         "status": summary.get("status", ""),
         "deliverable": bool(delivery_gate.get("deliverable")),
         "failed_required_stages": failed_required,

@@ -5,7 +5,7 @@ import os
 import re
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import ranking_sources
@@ -36,16 +36,16 @@ def resolve_project_path(value: str | Path | None, default: Path | None = None) 
         if default is None:
             raise ValueError("Path value is empty and no default was provided.")
         return default
-    path = Path(str(value))
-    if path.is_absolute():
+    portable = str(value).replace("\\", "/")
+    path = Path(portable)
+    if path.is_absolute() or PureWindowsPath(str(value)).is_absolute():
         if path.exists():
             return path
         # Historical manifests retain the old machine's absolute project path.
-        portable = str(value).replace("\\", "/")
         marker = "/word_tool/"
         if marker in portable:
             suffix = portable.split(marker, 1)[1]
-            candidate = (PROJECT_DIR / suffix).resolve()
+            candidate = Path(os.path.abspath(PROJECT_DIR / suffix))
             if candidate.is_relative_to(PROJECT_DIR.resolve()):
                 return candidate
         return path

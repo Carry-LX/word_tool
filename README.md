@@ -4,6 +4,14 @@
 
 详细步骤、数据范围和临时文件清理机制见 [docs/MIGRATION.md](docs/MIGRATION.md)。初始化不需要安装 Codex。
 
+## 2026-11-06 Word 字体规范
+
+交付 Word 的中文统一使用宋体，字母数字统一使用 Times New Roman。
+策略位于 `configs/runtime/agent_runtime_profile.json` 的
+`word_pipeline.font_policy`，最终字体统一和 QA 由
+`scripts/report_fonts.py`、`scripts/audit_word_report.py` 执行。
+Mac 只在临时渲染副本中使用 Songti SC，不写回交付 DOCX。
+
 ## 接手入口
 
 如果由新的 AI 或开发者接手，请先读 `AI_HANDOFF/START_HERE.md`、`HANDOFF.md` 和 `DECISIONS.md`。根目录的 `START_HERE_FOR_NEXT_AGENT.md` 包含历史阶段，当前运行状态以新交接说明和实际配置为准。

@@ -3,7 +3,7 @@
   "profile_name": "default_local_report_agent",
   "web_demo": {
     "host": "127.0.0.1",
-    "port": 8766,
+    "port": 8776,
     "config_path": "configs/runtime/web_demo_profile.json"
   },
   "active_subject_request_path": "configs/runtime/current_subject_request.json",
@@ -44,7 +44,11 @@
     "run_word_qa": true,
     "run_render_qa": true,
     "update_word_fields_with_com": true,
-    "table_replacement_mode": "native"
+    "table_replacement_mode": "native",
+    "font_policy": {
+      "chinese_font": "宋体",
+      "latin_font": "Times New Roman"
+    }
   },
   "report_agent": {
     "resume_incomplete_run": true,

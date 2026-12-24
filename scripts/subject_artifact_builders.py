@@ -295,19 +295,8 @@ def to_float(value: Any, default: float = 0.0) -> float:
 
 
 def load_font(size: int, bold: bool = False) -> ImageFont.ImageFont:
-    candidates = [
-        r"C:\Windows\Fonts\msyhbd.ttc" if bold else r"C:\Windows\Fonts\msyh.ttc",
-        r"C:\Windows\Fonts\simhei.ttf",
-        r"C:\Windows\Fonts\simsun.ttc",
-        r"C:\Windows\Fonts\arial.ttf",
-    ]
-    for path in candidates:
-        try:
-            if Path(path).exists():
-                return ImageFont.truetype(path, size=size)
-        except Exception:
-            continue
-    return ImageFont.load_default()
+    from platform_runtime import chinese_font
+    return ImageFont.truetype(str(chinese_font(bold)), size=size)
 
 
 def text_size(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont) -> tuple[int, int]:
@@ -1366,8 +1355,19 @@ def append_builder_result(results: list[dict[str, Any]], artifact_id: str, build
         }
     result["elapsed_seconds"] = round(time.perf_counter() - started, 3)
     results.append(result)
-    report_progress("artifacts", "running", "已完成一项分析素材", completed_artifacts=sum(row.get("status") == "generated" for row in results),
-                    artifact_id=artifact_id, artifact_output_dir=result.get("output_dir", ""), artifact_status=result.get("status", ""))
+    report_progress(
+        "artifacts",
+        "running",
+        "已完成一项分析素材",
+        completed_artifacts=sum(row.get("status") == "generated" for row in results),
+        artifact_id=artifact_id,
+        artifact_output_dir=result.get("output_dir", ""),
+        artifact_status=result.get("status", ""),
+        artifact_rows=int(result.get("rows") or 0),
+        artifact_elapsed_seconds=result.get("elapsed_seconds", 0),
+        artifact_reason=result.get("reason") or result.get("error_type") or "",
+        artifact_label=result.get("label") or "",
+    )
 
 
 def draw_wrapped_text(
@@ -3854,7 +3854,8 @@ def build_usnews_candidate_weight(run_dir: Path, subject: dict[str, Any]) -> dic
         return {
             "artifact_id": artifact_id,
             "status": "skipped",
-            "reason": "missing official US News matching-subject weight; math-only candidate weight is intentionally not reused",
+            "label": "US News 权重图（候选）",
+            "reason": "US News 缺少可核验的官方权重；当前学科未采用数学候选权重。",
         }
     out = artifact_dir(run_dir, artifact_id)
     df = read_external_csv(USNEWS_WEIGHT_CANDIDATE_CSV)

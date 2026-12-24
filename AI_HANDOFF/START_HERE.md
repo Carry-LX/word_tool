@@ -4,6 +4,15 @@
 
 ## 阅读顺序
 
+当前 Mac 部署优先读 `docs/MAC_DEPLOYMENT.md` 和 HANDOFF 的
+“2026-10-22 Mac 本机适配”。Mac 启动入口是 `start_report_demo.command`，
+数据在项目旁的 `word_tool-runtime`，不要按下文历史 Windows 路径操作。
+2026-10-22 项目熟悉核查见 HANDOFF 同名小节；该次检查时页面服务未启动。
+2026-11-06 起的 Word 字体规则见 HANDOFF 的“Word 字体统一”：
+中文宋体、字母数字 Times New Roman，QA 不一致会阻断交付。
+2026-11-06 的 ESI 前千分之一批量交付见 HANDOFF 同名小节：
+`outputs/esi_top1pm_20261106/` 与同名压缩包。
+
 1. `HANDOFF.md`：当前目标、实现链路、交付物与未完成事项。
 2. `DECISIONS.md`：已经形成的关键约定，以及旧文档冲突的处理方式。
 3. `USER_RULES.md`、`snapshots/user/GLOBAL_AGENTS.md`、`snapshots/project/AGENTS.md`：用户与项目协作要求。

@@ -17,6 +17,7 @@ import build_narrative_generation_bundle as narrative_bundle
 import generate_narrative_with_llm as narrative_llm
 import build_word_assembly_manifest as assembly_manifest
 import build_word_replacement_trial as word_trial
+import report_fonts
 import run_subject_agent as subject_agent
 
 
@@ -755,6 +756,26 @@ def build_subject_word_report() -> dict[str, Any]:
         }
     ]
     append_stage_log(output_docx.parent, "post_field_media_refresh", "done")
+    if sys.platform == "darwin":
+        append_stage_log(output_docx.parent, "final_macos_field_update", "start")
+        field_update_result = run_word_field_update(output_docx)
+        append_stage_log(output_docx.parent, "final_macos_field_update",
+                         clean_text(field_update_result.get("status")) or "unknown")
+    append_stage_log(output_docx.parent, "report_font_policy", "start")
+    font_policy_result = report_fonts.normalize_docx_fonts(output_docx)
+    font_policy_receipt = report_fonts.write_font_policy_receipt(output_docx, font_policy_result)
+    append_stage_log(
+        output_docx.parent,
+        "report_font_policy",
+        clean_text(font_policy_result.get("status")) or "unknown",
+        {
+            "chinese_font": font_policy_result.get("chinese_font"),
+            "latin_font": font_policy_result.get("latin_font"),
+            "receipt": str(font_policy_receipt),
+        },
+    )
+    if font_policy_result.get("status") != "ok":
+        raise RuntimeError("Word 中西文字体统一失败，请查看字体检查回执。")
     append_stage_log(output_docx.parent, "post_field_audit", "start")
     post_field_audit_rows = word_trial.audit_replacements(rows, output_docx)
     word_trial.write_audit_files(post_field_audit_rows)
@@ -799,6 +820,7 @@ def build_subject_word_report() -> dict[str, Any]:
         "word_replacement_audit": str(word_trial.REPLACEMENT_AUDIT_JSON),
         "word_open_normalization": word_open_normalization,
         "word_field_update": field_update_result,
+        "word_font_policy": {"receipt": str(font_policy_receipt), **font_policy_result},
         "word_qa": qa_result,
     }
     write_json(output_docx.parent / "subject_word_report_summary.json", payload)

@@ -4,6 +4,8 @@ from __future__ import annotations
 import copy
 import ctypes
 import os
+import re
+import shutil
 import subprocess
 import threading
 import uuid
@@ -11,7 +13,9 @@ from pathlib import Path
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
-from demo_catalog import catalog, public_report, sample_reports, subjects
+from demo_artifacts import analyze_artifact, artifact_preview_path, public_artifacts
+from demo_catalog import catalog, public_report, report_record, sample_reports, subjects
+from demo_document_editor import apply_document_edits, document_payload
 from demo_runtime import PROJECT_DIR, configuration, job_root, now, read_json, write_json
 
 FRONTEND = PROJECT_DIR / "frontend/demo"
@@ -90,7 +94,7 @@ class Jobs:
             scoped_request["generated_at"] = now()
             write_json(directory / "request.json", scoped_request)
             state = {"id": identifier, "status": "pending", "created_at": now(), "updated_at": now(),
-                     "subject": subject, "university": config["university"], "events": [],
+                     "subject": subject, "university": config["university"], "events": [], "artifacts": [],
                      "stages": [dict(node, status="pending", message="等待执行", metrics={}) for node in config["stages"]]}
             write_json(directory / "state.json", state)
             env = dict(os.environ, REPORT_DEMO_JOB_DIR=str(directory), PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
@@ -108,11 +112,15 @@ class Jobs:
 
 
 def public_job(state: dict) -> dict:
-    result = copy.deepcopy({key: value for key, value in state.items() if key != "pid"})
+    result = copy.deepcopy({key: value for key, value in state.items() if key not in {"pid", "artifact_run_dir"}})
     for node in result.get("stages", []):
         for item in node.get("result", {}).get("images", []):
             item.pop("path", None)
             item["url"] = f"/api/jobs/{state['id']}/outputs/{item['id']}"
+    try:
+        result["artifacts"] = public_artifacts(state["id"], state)
+    except Exception:
+        result["artifacts"] = []
     if result.get("report"):
         result["report"] = public_report(result["report"])
     return result
@@ -148,13 +156,19 @@ def create_app() -> Flask:
     @app.after_request
     def headers(response):
         response.headers["X-Content-Type-Options"] = "nosniff"
-        if request.path.startswith("/api/"):
+        if request.path == "/" or request.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response
 
     @app.get("/")
+    @app.get("/overview")
+    @app.get("/generate")
+    @app.get("/charts")
+    @app.get("/reports")
     def index():
-        return send_from_directory(FRONTEND, "index.html")
+        # Always return the local dashboard HTML. Conditional GET on a reused
+        # localhost port can otherwise keep a previous app's cached page alive.
+        return send_from_directory(FRONTEND, "index.html", conditional=False, max_age=0)
 
     @app.get("/assets/<path:filename>")
     def assets(filename):
@@ -254,6 +268,164 @@ def create_app() -> Flask:
         if not path.is_relative_to((job_root() / identifier).resolve()) or not path.is_file():
             abort(404)
         return send_file(path)
+
+    @app.get("/api/jobs/<identifier>/artifacts/<artifact_id>/preview")
+    def artifact_preview(identifier, artifact_id):
+        state = jobs.read(identifier)
+        if not state:
+            abort(404)
+        try:
+            path = artifact_preview_path(identifier, state, artifact_id)
+        except LookupError:
+            abort(404)
+        return send_file(path)
+
+    @app.post("/api/jobs/<identifier>/artifacts/<artifact_id>/analyze")
+    def artifact_analyze(identifier, artifact_id):
+        state = jobs.read(identifier)
+        if not state:
+            abort(404)
+        body = request.get_json(silent=True)
+        force = bool(body.get("force")) if isinstance(body, dict) else False
+        try:
+            analysis = analyze_artifact(identifier, state, artifact_id, force=force)
+        except LookupError:
+            abort(404)
+        except Exception as error:
+            return jsonify(error=f"AI 解读失败：{error}"), 502
+        return jsonify(analysis=analysis, job=public_job(jobs.read(identifier)))
+
+    def report_page_urls(report: dict) -> list[str]:
+        return [f"/api/files/{report['id']}/page/{index}" for index in range(len(report.get("pages") or []))]
+
+    def current_editor_job(identifier):
+        state = jobs.read(identifier)
+        if not state:
+            abort(404)
+        report = state.get("report") or {}
+        docx_value = report.get("docx")
+        if not docx_value:
+            return state, None, None
+        docx_path = Path(docx_value).resolve()
+        root = (job_root() / identifier).resolve()
+        if not docx_path.is_relative_to(root) or not docx_path.is_file():
+            abort(404)
+        return state, report, docx_path
+
+    def finalize_editor_version(job_id: str, version: int, target: Path, code: str, name: str, run_dir: Path | None):
+        state_path = job_root() / job_id / "state.json"
+        work_dir = target.parent / f".v{version}_finalize"
+        work_copy = work_dir / target.name
+        try:
+            work_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(target, work_copy)
+            import audit_word_report
+            import report_fonts
+            from update_word_fields import update_word_fields
+            if config.get("update_word_fields"):
+                field_result = update_word_fields(work_copy)
+                if field_result.get("status") != "ok":
+                    raise RuntimeError(f"Word 目录更新失败：{field_result.get('reason') or 'unknown'}")
+            report_fonts.normalize_docx_fonts(work_copy)
+            os.replace(work_copy, target)
+            qa_dir = target.parent.parent / f"v{version}_qa"
+            qa = audit_word_report.audit_docx(target, qa_dir, render=True)
+            if qa.get("overall_status") == "fail":
+                raise RuntimeError("编辑后的报告未通过页面与格式检查。")
+            if qa.get("render", {}).get("sparse_pages"):
+                raise RuntimeError("编辑后的报告出现内容过少的页面，请减少删改后重试。")
+            new_report = report_record(target, qa, code, name, run_dir, origin="current")
+            if not new_report:
+                raise RuntimeError("编辑后的报告预览未生成。")
+            with jobs.lock:
+                state = read_json(state_path)
+                if int(state.get("document_version") or 0) != version:
+                    return
+                state["report"] = new_report
+                state["editor_finalize"] = {"version": version, "status": "ready", "finished_at": now()}
+                state["updated_at"] = now()
+                write_json(state_path, state)
+        except Exception as error:
+            with jobs.lock:
+                state = read_json(state_path)
+                if int(state.get("document_version") or 0) == version:
+                    state["editor_finalize"] = {"version": version, "status": "error", "error": str(error), "finished_at": now()}
+                    state["updated_at"] = now()
+                    write_json(state_path, state)
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
+
+    @app.get("/api/jobs/<identifier>/report/editor")
+    def report_editor_data(identifier):
+        state, report, docx_path = current_editor_job(identifier)
+        if not report:
+            return jsonify(error="报告尚未生成，暂时不能编辑。"), 409
+        payload = document_payload(docx_path)
+        payload.update(
+            version=int(state.get("document_version") or 0),
+            report=public_report(report),
+            page_urls=report_page_urls(report),
+            page_count=len(report.get("pages") or []),
+            finalize=state.get("editor_finalize") or {"status": "idle"},
+        )
+        return jsonify(payload)
+
+    @app.post("/api/jobs/<identifier>/report/editor/save")
+    def report_editor_save(identifier):
+        body = request.get_json(silent=True)
+        edits = body.get("edits") if isinstance(body, dict) else None
+        if not isinstance(edits, list) or not edits:
+            return jsonify(error="请至少修改一处内容后再保存。"), 400
+        with jobs.lock:
+            state, report, docx_path = current_editor_job(identifier)
+            if not report:
+                return jsonify(error="报告尚未生成，暂时不能编辑。"), 409
+            version = int(state.get("document_version") or 0) + 1
+            versions_dir = docx_path.parent if docx_path.parent.name == "versions" else docx_path.parent / "document_editor" / "versions"
+            versions_dir.mkdir(parents=True, exist_ok=True)
+            base_stem = re.sub(r"_edited_v\d+$", "", docx_path.stem)
+            target = versions_dir / f"{base_stem}_edited_v{version}.docx"
+            while target.exists():
+                version += 1
+                target = versions_dir / f"{base_stem}_edited_v{version}.docx"
+            try:
+                result = apply_document_edits(docx_path, target, edits)
+                import report_fonts
+                font_result = report_fonts.normalize_docx_fonts(target)
+                if font_result.get("status") != "ok":
+                    raise RuntimeError(f"字体规范写入失败：{font_result.get('status')}")
+                # Fast path: make the edited DOCX available for download immediately. Keep
+                # the existing rendered pages and report id until the background finalize
+                # finishes TOC refresh, full rendering and QA.
+                fast_report = copy.deepcopy(report)
+                fast_report["docx"] = str(target)
+                fast_report["qa_status"] = "updating"
+                state["document_version"] = version
+                state["report"] = fast_report
+                state["editor_finalize"] = {"version": version, "status": "updating", "started_at": now()}
+                state["updated_at"] = now()
+                write_json(job_root() / identifier / "state.json", state)
+                editor = document_payload(target)
+                editor.update(
+                    version=version,
+                    report=public_report(fast_report),
+                    page_urls=report_page_urls(fast_report),
+                    page_count=len(fast_report.get("pages") or []),
+                    finalize=state["editor_finalize"],
+                )
+                run_dir = Path(report.get("run_dir")) if report.get("run_dir") else None
+                worker = threading.Thread(
+                    target=finalize_editor_version,
+                    args=(identifier, version, target, state["subject"]["code"], state["subject"]["name"], run_dir),
+                    daemon=True,
+                    name=f"editor-finalize-{identifier[:8]}-v{version}",
+                )
+                worker.start()
+                return jsonify(job=public_job(state), document=editor, changes=result, fast_saved=True)
+            except (ValueError, FileNotFoundError) as error:
+                return jsonify(error=str(error)), 400
+            except Exception as error:
+                return jsonify(error=f"保存失败：{error}"), 500
 
     app.extensions["demo_jobs"] = jobs
     return app

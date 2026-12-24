@@ -1,5 +1,9 @@
 # 在另一台 Windows 电脑运行项目
 
+macOS 的独立部署步骤、入口和本机核验见 `docs/MAC_DEPLOYMENT.md`。
+下文的私有仓库描述是发布时记录；2026-10-22 实查仓库为 public，
+本轮未修改其可见性。
+
 代码与原始 Excel、Word 模板在私有仓库 https://github.com/Carry-LX/word_tool 。已处理数据及渲染工具在同一仓库的 `runtime-data-20261021` Release。
 
 ## 新电脑操作
@@ -8,7 +12,7 @@
 2. 在 GitHub CLI 登录有仓库权限的账号：`gh auth login`。然后执行 `gh auth setup-git`。
 3. 将仓库克隆到希望保存的位置，例如 `E:\projects\water\word_tool`：`gh repo clone Carry-LX/word_tool`。
 4. 双击根目录 `setup_new_computer.cmd`。它创建 `.venv`、安装依赖、恢复数据并检查 Word、数据库和历史报告。Python 包安装关闭 pip 缓存；压缩分包核验并读取后自动删除。
-5. 初始化通过后，双击 `start_report_demo.cmd`，在浏览器访问 `http://127.0.0.1:8766`。
+5. 初始化通过后，双击 `start_report_demo.cmd`，在浏览器访问 `http://127.0.0.1:8776`。
 
 Python 未安装到约定路径时，初始化器使用 Windows 的 `py -3.12` 启动器。若启动器不可用，先用自己的 Python 3.12 创建 `.venv`，再双击初始化文件。可选录屏依赖位于 `requirements-recording.txt`，录屏还需按 `docs/LOCAL_REPORT_DEMO.md` 配置浏览器和 FFmpeg；普通报告生成不安装录屏依赖。
 

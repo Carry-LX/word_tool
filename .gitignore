@@ -6,6 +6,10 @@ __pycache__/
 /processed/
 /outputs/
 /external_data/
+# External runtime directories can also be symlinks.
+/processed
+/outputs
+/external_data
 /logs/
 /.codex_tmp/
 /release/

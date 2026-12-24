@@ -5,13 +5,14 @@ import hashlib
 import io
 import json
 import os
+import sys
 import tarfile
 from pathlib import Path
 
 from common import ROOT, PROFILE, digest_file, download_asset, release_metadata, safe_target, save_json
 
 # Change these explicit variables when intentionally restoring a different snapshot.
-RESTORE_WINDOWS_TOOLS = True
+RESTORE_WINDOWS_TOOLS = sys.platform == "win32"
 OVERWRITE_DIFFERENT_RUNTIME_FILES = False
 DOWNLOADS = ROOT / PROFILE["download_directory"]
 

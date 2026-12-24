@@ -71,19 +71,8 @@ def to_float(value: Any, default: float = 0.0) -> float:
 
 
 def load_font(size: int, bold: bool = False) -> ImageFont.ImageFont:
-    candidates = [
-        r"C:\Windows\Fonts\msyhbd.ttc" if bold else r"C:\Windows\Fonts\msyh.ttc",
-        r"C:\Windows\Fonts\simhei.ttf",
-        r"C:\Windows\Fonts\simsun.ttc",
-        r"C:\Windows\Fonts\arial.ttf",
-    ]
-    for path in candidates:
-        try:
-            if Path(path).exists():
-                return ImageFont.truetype(path, size=size)
-        except Exception:
-            continue
-    return ImageFont.load_default()
+    from platform_runtime import chinese_font
+    return ImageFont.truetype(str(chinese_font(bold)), size=size)
 
 
 def text_size(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont) -> tuple[int, int]:

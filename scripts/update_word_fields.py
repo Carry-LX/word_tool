@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 from typing import Any
 
 
@@ -16,6 +17,14 @@ def update_word_fields(docx_path: Path) -> dict[str, Any]:
     if not docx_path.exists():
         result["reason"] = "docx_not_found"
         return result
+
+    if sys.platform != "win32":
+        try:
+            from libreoffice_fields import update_fields
+            return update_fields(docx_path)
+        except Exception as exc:
+            result.update(status="failed", backend="libreoffice_basic", reason=str(exc))
+            return result
 
     try:
         import pythoncom
@@ -81,6 +90,13 @@ def update_word_fields(docx_path: Path) -> dict[str, Any]:
             except Exception:
                 pass
         pythoncom.CoUninitialize()
+    if result["status"] == "ok":
+        from report_fonts import normalize_docx_fonts
+        font_result = normalize_docx_fonts(docx_path)
+        result["font_policy"] = font_result
+        if font_result.get("status") != "ok":
+            result["status"] = "failed"
+            result["reason"] = "font_policy_normalization_failed"
     return result
 
 
