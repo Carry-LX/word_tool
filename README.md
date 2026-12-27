@@ -1,3 +1,15 @@
+# 学科报告 Agent（word_tool）
+
+## 当前线上环境
+
+- 公网地址：`http://111.229.177.64:8776`
+- 腾讯云轻量服务器：`lhins-65m0kc4k`，上海四区，4 核 / 8 GiB / 120 GiB，Ubuntu 24.04 `x86_64`
+- 线上目录：`/opt/word-tool`，运行数据：`/opt/word-tool/runtime_data`
+- 服务栈：Docker Compose 运行 `word-tool-app:local` 与 OnlyOffice Document Server；当前两容器均为 healthy
+- 服务器、目录、端口、环境变量、密钥边界、资源快照、在另一台电脑重新部署和更新步骤：见 [docs/SERVER_DOCKER_DEPLOY.md](docs/SERVER_DOCKER_DEPLOY.md)
+- AI 使用说明：右侧 AI 侧栏可统一问答；左侧导航第 05 项“个人 Key”可配置仅保存在当前浏览器的个人 DeepSeek Key。服务器共享试用 Key 只保存在服务器 `.env`，不会进入 Git。
+- 当前是临时公网试用：HTTP、无登录、OnlyOffice JWT 关闭；正式对外前需补 HTTPS、登录鉴权和 JWT。
+
 ## 在另一台电脑运行
 
 代码、原始 Excel 和模板通过 GitHub 私有仓库迁移；中间数据、补充数据、示例报告和 Windows 渲染工具通过同仓库 Release 恢复。新电脑准备好 Python 3.12 x64、GitHub CLI 登录和 Microsoft Word 后，双击 `setup_new_computer.cmd`，完成后双击 `start_report_demo.cmd`。

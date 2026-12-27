@@ -70,7 +70,9 @@ def now() -> str:
 def configuration() -> dict:
     runtime = agent_runtime.load_runtime_profile()
     web = runtime["web_demo"]
-    return dict(read_json(PROJECT_DIR / web["config_path"]), host=web["host"], port=int(web["port"]),
+    host = os.environ.get("REPORT_DEMO_HOST") or web["host"]
+    port = int(os.environ.get("REPORT_DEMO_PORT") or web["port"])
+    return dict(read_json(PROJECT_DIR / web["config_path"]), host=host, port=port,
                 python=runtime["recommended_python"], university=read_json(PROJECT_DIR / runtime["active_subject_request_path"])["request"]["target_university"])
 
 

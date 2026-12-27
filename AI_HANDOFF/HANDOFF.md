@@ -1,5 +1,57 @@
 # word_tool 当前交接说明
 
+## 2026-12-25 个人 Key、全量图表解析、布局优化与 GitHub 同步
+
+- 新增 `/settings` 个人 Key 页面和左侧“05 个人 Key”入口：支持保存、显示/隐藏、替换、清除个人 DeepSeek Key；Key 只保存在当前浏览器并向 AI 请求发送 `X-User-API-Key`，不写入服务器文件或 Git。
+- AI 问答、报告生成和图表结构化解析已支持请求级个人 Key 覆盖；共享试用 Key 与 `AI_KEY_NOTICE` 仍只存在服务器 `.env`。个人 Key 启用后侧栏提示自动隐藏；额度提示框增加关闭按钮并记住关闭状态。
+- 报告图表区支持任意 Word：`GET /api/reports/<id>` 返回 `artifacts`；历史报告的逐图节点由 `public_report_artifacts()` 从其 `run_dir`/图表路径恢复，预览通过 `/api/files/<id>/chart/<index>` 提供；右侧 AI 问答接收图表真实数据。本次生成 Word 的“AI 解析这张图”仍使用任务缓存，历史 Word 的解析直接走右侧统一 AI。
+- 页面适配优化：左右侧栏缩窄（216px / 304px），压缩 AI 侧栏标题、对象选择、引用、消息、提示和表单内边距；工作区使用 container query，在中心列变窄时把任务设置改为紧凑横向布局、六阶段三列宽卡片，进一步变窄时自动两列/单列。
+- 公网验证：个人 Key 保存/清除与提示显示/隐藏通过；历史“环境科学与工程”读取 22 个逐图节点并正常加载预览；1440px 打开左右侧栏时六个阶段卡片宽约 274px，无横向溢出；页面无 JS 错误。
+- 服务器信息、目录、端口、TAT/健康检查、环境变量说明、资源快照、新电脑重新部署和更新命令已写入 `docs/SERVER_DOCKER_DEPLOY.md`，并在 `README.md` 顶部给出入口。
+- 本轮及此前尚未提交的 Docker 部署、Word 对象工作区、个人 Key、图表和布局改动已整理为本次 GitHub 同步提交；`main` 与 `codex/mac-portability` 推送后再以远端领先核对。`.DS_Store`、`slides_work/`、`runtime_data/` 内容与 `.env` 不提交。
+
+## 2026-12-25 Word 对象工作区重构与线上复部署
+
+用户指出报告页只有示例预览，历史 Word 与运行中的新 Word 不能被选中编辑，生成完也缺少明确对象关系。现已将报告审阅重构为统一的 Word 对象工作区，并完成服务器重建重启。
+
+- `/reports` 改为“Word 对象库 + 当前选中对象”两栏：左侧列出全部已生成/历史 Word，支持搜索、缩略图、对象状态、随机选中，以及卡片级“编辑/预览/删除”；右侧只展示当前选中 Word，并固定提供“打开页面预览 / 在线编辑 Word / 下载 / 用 AI 分析 / 删除 Word”。
+- AI 侧栏新增持久“当前 WORD 对象”选择器；选中对象同时更新右侧 scope、推荐问题、AI `/api/ai/chat` 的 `report_id` 与编辑工作区。Word 来源跨页面使用 `localStorage` 记忆，历史 Word 也可直接成为 AI 分析对象。
+- `reports()` 统一返回可编辑对象元数据（`editable / workspace_job_id / edited`）；历史报告首次编辑时通过 `POST /api/reports/<id>/workspace` 复制到 `outputs/web_demo_runs/<workspace_id>/report/` 的独立工作副本，原发布文件不覆盖；再次编辑复用同一工作副本。
+- 编辑保存的 `finalize_editor_version` 现在保留原 `report.id`、`origin`、来源榜单、图表列表与 ESI 标记，并补 `edited / workspace_job_id`。快速保存与后台重排都绑定当前 Word 的 workspace id，不再误用“最近一次任务”的 job id。
+- 删除接口 `POST /api/reports/<id>/delete`：本次生成的 job 会连同报告目录与编辑版本删除；历史/打包 Word 用 `web_demo_runs/_metadata/deleted_reports.json` 墓碑隐藏，不删除发布包原始文件。
+- 新任务轮询到 `success` 后自动调用 `selectReport(job.report.id)`；如果用户当时仍在“任务运行”页，会自动跳到 `/reports` 显示刚生成的 Word，并立即启用编辑与删除。
+- “图表解析”按当前 Word 所属任务校验；选中历史 Word 时不会把最近任务的图表冒充成它的图表，而是提示切换到本次生成的 Word 或重新生成。
+- 本地验证：`scripts/check_demo_dashboard.py` 全量通过；额外实测历史 Word 自动创建 workspace、载入真实分页编辑器、返回 Word 后随机选中切换、合成 job 的 UI 删除成功、生成完成自动选中并跳转报告页。所有测试副本已清理。
+- 公网服务器已重建 `word-tool-app:local` 并重启；`/api/reports` 当前 47 个对象全部 `editable=true`（1 个本次生成、46 个历史），最新任务“计算机科学与技术”状态 success。真实 Edge 实测历史“环境科学与工程”可打开 OnlyOffice、完成加载并自动同步“OnlyOffice 选区”引用 chip；验证后测试 workspace 已清理，浏览器已恢复选中最新生成 Word。
+- 本轮涉及 `scripts/run_demo_dashboard.py`、`frontend/demo/{index.html,app.js,workspace.css}`、`scripts/check_demo_dashboard.py` 与文档；连同此前 Docker 部署包仍留在工作区，尚未提交或推送 GitHub。
+
+## 2026-12-25 腾讯云轻量服务器实机部署
+
+用户已购买腾讯云轻量应用服务器并要求完成正式部署。部署已在本机之外完成，当前可供公网试用。
+
+- 实例 `lhins-65m0kc4k`（Ubuntu-IV15，Ubuntu 24.04.4，x86_64，4 核 8 GiB，120 GiB SSD），公网 IP `111.229.177.64`；部署目录 `/opt/word-tool`。
+- 服务器已安装 Docker 29.1.3 与 Docker Compose 2.40.3，并配置腾讯云内网镜像源；应用镜像在服务器原生 x86_64 构建，OnlyOffice 官方 digest 镜像拉取成功。
+- 运行数据已解压到 `/opt/word-tool/runtime_data`：`processed` 4.6 GB、`external_data` 419 MB、`outputs` 1.1 GB；下载的 1.39 GB 压缩包逐项通过 size 与 SHA-256 校验，入口要求的覆盖审计 CSV 存在。
+- 腾讯云防火墙已放行 TCP `8776`（应用）与 `8088`（OnlyOffice），来源 `0.0.0.0/0`。当前访问入口：`http://111.229.177.64:8776`。
+- 服务器 `.env` 权限为 `600`，已配置试用模型 Key 与 `AI_KEY_NOTICE`；Key 只保存在服务器环境文件，不写入仓库、文档或镜像。`GET /api/ai/status` 返回 `configured=true`，并在右侧 AI 侧栏显示“当前使用开发者个人 DeepSeek Key，额度有限，请尽快添加个人 Key。”提示框。
+- 公网实测：`/api/health` 返回 200；OnlyOffice `/healthcheck` 返回 `true`；46 个学科、46 份历史报告可读取；真实 DeepSeek 问答 1.3 秒返回 `ready`，模型答复为 `deepseek-flash`，无 grounding warning。
+- 浏览器实测：公网 `/reports` 正常；登录后在线编辑入口可加载 OnlyOffice 文档服务并显示文档；选中 Word 全文后右侧自动生成“OnlyOffice 选区”引用 chip 和针对文字的推荐问题。测试用临时 job 已清理，`/api/bootstrap` 的 `latest_job` 为 `null`。
+- 当前公网暴露为 HTTP 且无登录态，OnlyOffice JWT 仍关闭，仅适合短期可信人员演示。长期开放前必须补 HTTPS/域名、登录鉴权、访问限流与 OnlyOffice JWT；共享试用 Key 应设置额度并尽快替换为使用者个人 Key。
+- Docker 部署包、容器兼容改动、`AI_KEY_NOTICE` 提示功能与本次文档更新仍在工作区，尚未提交或推送；`.DS_Store`、`slides_work/` 继续排除。
+
+## 2026-12-25 Docker 部署打包
+
+用户准备部署到服务器，已补齐 Docker 部署包，但本轮改动尚未提交。
+
+- 新增 `Dockerfile`、`.dockerignore`、`compose.yaml`、`.env.example`、`deploy/fonts.conf`、`deploy/docker-entrypoint.sh`、`scripts/dashboard_wsgi.py` 和 `docs/SERVER_DOCKER_DEPLOY.md`。
+- 应用镜像 `word-tool-app:local` 约 1.5 GB，包含 Python 3.12、Gunicorn、LibreOffice headless、Poppler、Noto CJK / Liberation 字体；OnlyOffice 使用官方镜像 digest `sha256:ca17889f10b11141cc6441836aebdd2835cf3e1b49681b2fd6e155c94b7850b3`，镜像约 3.17 GB。合计约 4.7 GB（未压缩），不含约 6.3 GB 的 `runtime_data`。
+- 运行数据通过 `runtime_data/processed`、`runtime_data/external_data`、`runtime_data/outputs` 挂载；当前 `.env.example`、`compose.yaml` 和入口脚本会检查必要数据文件，缺失时拒绝启动并给出中文提示。
+- `run_demo_dashboard.py` 增加 Linux/容器兼容：`REPORT_DEMO_HOST/PORT`、`ONLYOFFICE_ENABLED`、`ONLYOFFICE_INTERNAL_URL`、`ONLYOFFICE_PUBLIC_URL`、`ONLYOFFICE_CALLBACK_BASE` 环境变量；历史任务状态中的旧机器绝对路径会按 job id 自动重映射到当前 `outputs/web_demo_runs/<id>`。
+- `libreoffice_fields.py` 不再写死 macOS `/private/tmp` 和 `field_update_soffice`，Linux 容器会自动查找 `soffice`。
+- 已验证：应用镜像 LibreOffice 字段更新成功（字段 4、目录 1、25 页），Poppler 渲染 24 页 PNG + PDF，字体匹配正确；Gunicorn 健康检查与 46 学科/50 报告读取正常；Compose 联调时 OnlyOffice 可访问 `http://app:8776` 的 DOCX 文件，应用可访问 `http://onlyoffice/healthcheck`，浏览器端可打开 OnlyOffice 并自动同步文字选区。
+- 当前服务器部署注意：OnlyOffice JWT 仍关闭，只适合可信内网或带认证的 HTTPS 反向代理；2C/2G 不适合完整栈，建议 4C/8G。当前本机镜像是 arm64，若目标服务器是 x86_64，应在服务器原生构建或使用 `docker buildx --platform linux/amd64`。
+- Docker/Compose 相关改动目前留在工作区，尚未提交或推送；`.DS_Store`、`slides_work/` 仍为无关本地未跟踪项。
+
 ## 2026-12-24 右侧统一 AI 助手与 OnlyOffice 选区桥接
 
 用户要求把 AI 问答统一到右侧栏，并能直接选中当前图表或 Word 文字继续提问。已完成三栏 Agent 工作台：左侧导航、中间工作区、右侧统一 AI 助手。

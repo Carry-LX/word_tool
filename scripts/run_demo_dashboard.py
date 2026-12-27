@@ -22,7 +22,7 @@ from pathlib import Path
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
-from demo_artifacts import analyze_artifact, artifact_preview_path, public_artifacts
+from demo_artifacts import analyze_artifact, artifact_preview_path, public_artifacts, public_report_artifacts
 from demo_catalog import catalog, public_report, report_record, sample_reports, subjects
 from demo_document_editor import apply_document_edits, document_payload
 from demo_runtime import PROJECT_DIR, configuration, job_root, now, read_json, write_json
@@ -57,6 +57,50 @@ def process_alive(pid: int) -> bool:
         return False
 
 
+def _rebase_job_path(value: str, job_id: str, root: Path) -> str:
+    if not isinstance(value, str) or not value.strip() or not job_id:
+        return value
+    normalized = value.replace("\\", "/")
+    parts = Path(normalized).parts
+    if job_id not in parts:
+        return value
+    index = parts.index(job_id)
+    suffix = parts[index + 1:]
+    if not suffix:
+        return value
+    candidate = (root / Path(*suffix)).resolve()
+    try:
+        candidate.relative_to(root.resolve())
+    except ValueError:
+        return value
+    return str(candidate)
+
+
+def _rebase_state_paths(state: dict, job_id: str) -> dict:
+    if not state:
+        return state
+    root = job_root() / job_id
+    path_keys = {"path", "docx", "pdf", "run_dir", "artifact_run_dir"}
+    list_keys = {"pages", "charts"}
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in list(node.items()):
+                if key in path_keys and isinstance(value, str):
+                    node[key] = _rebase_job_path(value, job_id, root)
+                elif key in list_keys and isinstance(value, list):
+                    node[key] = [_rebase_job_path(item, job_id, root) if isinstance(item, str) else item for item in value]
+                elif isinstance(value, (dict, list)):
+                    walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                if isinstance(item, (dict, list)):
+                    walk(item)
+
+    walk(state)
+    return state
+
+
 class Jobs:
     def __init__(self):
         self.lock = threading.RLock()
@@ -70,13 +114,13 @@ class Jobs:
         if len(identifier) != 32 or any(char not in "0123456789abcdef" for char in identifier):
             return {}
         state_path = job_root() / identifier / "state.json"
-        state = read_json(state_path)
+        state = _rebase_state_paths(read_json(state_path), identifier)
         if state and state["status"] in {"pending", "running"}:
             process = self.processes.get(identifier)
             live = process.poll() is None if process else process_alive(state.get("pid", 0))
             if not live:
                 # Read once more after process exit: its final atomic write may have won the race.
-                state = read_json(state_path)
+                state = _rebase_state_paths(read_json(state_path), identifier)
                 if state["status"] in {"pending", "running"}:
                     state.update(status="error", error="生成进程已结束，请查看运行日志。", finished_at=now())
                     for node in state["stages"]:
@@ -91,7 +135,7 @@ class Jobs:
         rows = [self.read(path.parent.name) for path in job_root().glob("*/state.json")]
         return sorted([row for row in rows if row], key=lambda row: row["created_at"], reverse=True)
 
-    def start(self, subject: dict) -> dict:
+    def start(self, subject: dict, api_key_override: str = "") -> dict:
         with self.lock:
             active = next((row for row in self.all() if row["status"] in {"pending", "running"}), None)
             if active:
@@ -111,6 +155,8 @@ class Jobs:
                      "stages": [dict(node, status="pending", message="等待执行", metrics={}) for node in config["stages"]]}
             write_json(directory / "state.json", state)
             env = dict(os.environ, REPORT_DEMO_JOB_DIR=str(directory), PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+            if api_key_override:
+                env["DEEPSEEK_API_KEY"] = api_key_override
             try:
                 with (directory / "worker.log").open("wb") as log:
                     process = subprocess.Popen([config["python"], "-B", str(PROJECT_DIR / "scripts/demo_worker.py")],
@@ -227,15 +273,127 @@ def create_app() -> Flask:
     choices = subjects()
     config = configuration()
 
+    deleted_registry = job_root() / "_metadata" / "deleted_reports.json"
+
+    def report_workspace_id(identifier: str) -> str:
+        return hashlib.sha256(f"report-workspace:{identifier}".encode("utf-8")).hexdigest()[:32]
+
+    def deleted_report_ids() -> set[str]:
+        data = read_json(deleted_registry, default={})
+        rows = (data.get("report_ids") or []) if isinstance(data, dict) else []
+        return {str(row) for row in rows if isinstance(row, str) and row}
+
+    def set_report_deleted(identifier: str, deleted: bool) -> None:
+        identifiers = deleted_report_ids()
+        if deleted:
+            identifiers.add(identifier)
+        else:
+            identifiers.discard(identifier)
+        write_json(deleted_registry, {"report_ids": sorted(identifiers), "updated_at": now()})
+
     def reports():
-        fresh = [state["report"] for state in jobs.all() if state.get("status") == "success" and state.get("report")]
-        return fresh + historical
+        """Return every selectable Word object, overlaying edited workspaces on the catalog."""
+        deleted = deleted_report_ids()
+        fresh, workspaces = [], {}
+        for state in jobs.all():
+            report = state.get("report") if isinstance(state, dict) else None
+            if not isinstance(report, dict) or state.get("status") != "success":
+                continue
+            if state.get("workspace_kind") == "report_workspace":
+                source_id = str(state.get("workspace_source_report_id") or report.get("id") or "")
+                if source_id:
+                    row = copy.deepcopy(report)
+                    row["workspace_job_id"] = str(state.get("id") or "")
+                    row["editable"] = True
+                    row["edited"] = int(state.get("document_version") or 0) > 0 or bool(row.get("edited"))
+                    workspaces[source_id] = row
+                continue
+            row = copy.deepcopy(report)
+            if row.get("id") in deleted:
+                continue
+            row["workspace_job_id"] = str(state.get("id") or "")
+            row["editable"] = True
+            fresh.append(row)
+        seen = {row.get("id") for row in fresh}
+        for source in historical:
+            identifier = str(source.get("id") or "")
+            if not identifier or identifier in deleted or identifier in seen:
+                continue
+            if identifier in workspaces:
+                row = copy.deepcopy(workspaces[identifier])
+            else:
+                row = copy.deepcopy(source)
+                row["workspace_job_id"] = ""
+                row["edited"] = False
+            row["editable"] = True
+            fresh.append(row)
+            seen.add(identifier)
+        return fresh
 
     def find_report(identifier):
         row = next((row for row in reports() if row["id"] == identifier), None)
         if not row:
             abort(404)
         return row
+
+    def ensure_report_workspace(identifier: str):
+        """Map any report to a managed job directory where OnlyOffice can edit a copy."""
+        with jobs.lock:
+            selected = next((row for row in reports() if row.get("id") == identifier), None)
+            if not selected:
+                abort(404)
+            existing_id = str(selected.get("workspace_job_id") or "")
+            if re.fullmatch(r"[0-9a-f]{32}", existing_id):
+                state = jobs.read(existing_id)
+                report = (state or {}).get("report") or {}
+                docx_path = Path(str(report.get("docx") or "")).resolve()
+                root = (job_root() / existing_id).resolve()
+                if state and docx_path.is_file() and docx_path.is_relative_to(root):
+                    return existing_id, report
+            source = next((row for row in historical if row.get("id") == identifier), None)
+            if not source:
+                abort(404)
+            source_docx = Path(str(source.get("docx") or "")).resolve()
+            if not source_docx.is_file():
+                abort(404)
+            workspace_id = report_workspace_id(identifier)
+            directory = (job_root() / workspace_id).resolve()
+            report_dir = directory / "report"
+            report_dir.mkdir(parents=True, exist_ok=True)
+            target = report_dir / source_docx.name
+            if not target.is_file() or target.stat().st_size != source_docx.stat().st_size:
+                shutil.copy2(source_docx, target)
+            report = copy.deepcopy(source)
+            report["docx"] = str(target)
+            report["workspace_job_id"] = workspace_id
+            report["editable"] = True
+            report["edited"] = False
+            state = {
+                "id": workspace_id,
+                "status": "success",
+                "workspace_kind": "report_workspace",
+                "workspace_source_report_id": identifier,
+                "created_at": now(),
+                "updated_at": now(),
+                "finished_at": now(),
+                "subject": {"code": report.get("code", ""), "name": report.get("name", ""), "college": ""},
+                "university": config["university"],
+                "events": [],
+                "artifacts": [],
+                "stages": [],
+                "report": report,
+                "document_version": 0,
+            }
+            write_json(directory / "state.json", state)
+            return workspace_id, report
+
+    def request_api_key() -> str:
+        key = request.headers.get("X-User-API-Key", "").strip()
+        if not key:
+            return ""
+        if len(key) > 512 or any(ch.isspace() for ch in key):
+            raise ValueError("个人模型 Key 格式不正确。")
+        return key
 
     @app.before_request
     def local_origin():
@@ -260,6 +418,7 @@ def create_app() -> Flask:
     @app.get("/generate")
     @app.get("/charts")
     @app.get("/reports")
+    @app.get("/settings")
     def index():
         # Always return the local dashboard HTML. Conditional GET on a reused
         # localhost port can otherwise keep a previous app's cached page alive.
@@ -273,7 +432,8 @@ def create_app() -> Flask:
     def bootstrap():
         rows = reports()
         _, pool_size = sample_reports(rows, config["default_sample_count"])
-        latest = next(iter(jobs.all()), None)
+        generated_jobs = [state for state in jobs.all() if state.get("workspace_kind") != "report_workspace"]
+        latest = generated_jobs[0] if generated_jobs else None
         runtime = read_json(PROJECT_DIR / "configs/runtime/agent_runtime_profile.json")
         policy = read_json(PROJECT_DIR / runtime["word_pipeline"]["editorial_policy_path"])
         return jsonify(university=config["university"], subjects=choices, default_subject_code=config["default_subject_code"], esi_subject_codes=list(policy["bindings"]),
@@ -315,6 +475,10 @@ def create_app() -> Flask:
                 "subject": {"code": selected_report.get("code", ""), "name": selected_report.get("name", "")},
                 "report": selected_report,
             }
+        try:
+            api_key_override = request_api_key()
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
         result = answer_report_question(
             message,
             history,
@@ -322,6 +486,7 @@ def create_app() -> Flask:
             state,
             job_id,
             selected_report=selected_report,
+            api_key_override=api_key_override,
         )
         return jsonify(result)
 
@@ -334,7 +499,40 @@ def create_app() -> Flask:
         row = find_report(identifier)
         return jsonify(**public_report(row), pages=[f"/api/files/{identifier}/page/{index}" for index in range(len(row["pages"]))],
                        charts=[f"/api/files/{identifier}/chart/{index}" for index in range(len(row["charts"]))],
+                       artifacts=public_report_artifacts(identifier, row),
                        docx_url=f"/api/files/{identifier}/docx/0", pdf_url=f"/api/files/{identifier}/pdf/0" if row["pdf"] else None)
+
+    @app.post("/api/reports/<identifier>/workspace")
+    def open_report_workspace(identifier):
+        workspace_id, report = ensure_report_workspace(identifier)
+        return jsonify(report_id=identifier, workspace_job_id=workspace_id, report=public_report(report))
+
+    @app.post("/api/reports/<identifier>/delete")
+    def delete_report(identifier):
+        with jobs.lock:
+            target = next((row for row in reports() if row.get("id") == identifier), None)
+            if not target:
+                abort(404)
+            workspace_id = str(target.get("workspace_job_id") or "")
+            state = jobs.read(workspace_id) if re.fullmatch(r"[0-9a-f]{32}", workspace_id) else {}
+            if state.get("status") in {"pending", "running"}:
+                return jsonify(error="正在运行的报告任务不能删除。"), 409
+            if state.get("workspace_kind") == "report_workspace":
+                set_report_deleted(identifier, True)
+                shutil.rmtree((job_root() / workspace_id).resolve(), ignore_errors=True)
+            elif state:
+                # A generated job owns its whole report directory, including editable versions.
+                shutil.rmtree((job_root() / workspace_id).resolve(), ignore_errors=True)
+            else:
+                # Historical catalog entries are hidden with a tombstone; source runtime data stays intact.
+                set_report_deleted(identifier, True)
+            cleanup_id = report_workspace_id(identifier)
+            if cleanup_id != workspace_id:
+                cleanup_dir = (job_root() / cleanup_id).resolve()
+                cleanup_state = read_json(cleanup_dir / "state.json", default={})
+                if isinstance(cleanup_state, dict) and cleanup_state.get("workspace_kind") == "report_workspace":
+                    shutil.rmtree(cleanup_dir, ignore_errors=True)
+            return jsonify(deleted=True, report_id=identifier, remaining=len(reports()))
 
     @app.get("/api/files/<identifier>/<role>/<int:index>")
     def file(identifier, role, index):
@@ -373,7 +571,11 @@ def create_app() -> Flask:
         subject = next((row for row in choices if row["code"] == body.get("subject_code")), None) if isinstance(body, dict) else None
         if not subject:
             return jsonify(error="请选择列表中的学科。"), 400
-        result = jobs.start(subject)
+        try:
+            api_key_override = request_api_key()
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+        result = jobs.start(subject, api_key_override=api_key_override)
         if "conflict" in result:
             return jsonify(error="已有报告正在生成。", job=public_job(result["conflict"])), 409
         return jsonify(job=public_job(result)), 202
@@ -424,7 +626,8 @@ def create_app() -> Flask:
         body = request.get_json(silent=True)
         force = bool(body.get("force")) if isinstance(body, dict) else False
         try:
-            analysis = analyze_artifact(identifier, state, artifact_id, force=force)
+            api_key_override = request_api_key()
+            analysis = analyze_artifact(identifier, state, artifact_id, force=force, api_key_override=api_key_override)
         except LookupError:
             abort(404)
         except Exception as error:
@@ -503,9 +706,12 @@ def create_app() -> Flask:
         return state, report, docx_path
 
     office_settings = config.get("onlyoffice") if isinstance(config.get("onlyoffice"), dict) else {}
-    office_enabled = office_settings.get("enabled", True) is not False
-    office_docs_url = str(office_settings.get("document_server_url") or "http://127.0.0.1:8088").rstrip("/")
-    office_container_base = str(office_settings.get("container_host_base") or "http://host.docker.internal:8776").rstrip("/")
+    office_enabled_default = office_settings.get("enabled", True) is not False
+    office_enabled_env = os.environ.get("ONLYOFFICE_ENABLED")
+    office_enabled = office_enabled_default if office_enabled_env is None else office_enabled_env.strip().lower() not in {"0", "false", "no", "off"}
+    office_internal_url = str(os.environ.get("ONLYOFFICE_INTERNAL_URL") or office_settings.get("document_server_url") or "http://127.0.0.1:8088").rstrip("/")
+    office_public_url = str(os.environ.get("ONLYOFFICE_PUBLIC_URL") or office_internal_url).rstrip("/")
+    office_container_base = str(os.environ.get("ONLYOFFICE_CALLBACK_BASE") or office_settings.get("container_host_base") or "http://host.docker.internal:8776").rstrip("/")
     office_health_path = str(office_settings.get("health_path") or "/healthcheck")
     office_command_path = str(office_settings.get("command_path") or "/coauthoring/CommandService.ashx")
     office_http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -514,7 +720,7 @@ def create_app() -> Flask:
         if not office_enabled:
             return False, "OnlyOffice 在配置中未启用。"
         try:
-            with office_http.open(office_docs_url + office_health_path, timeout=3) as response:
+            with office_http.open(office_internal_url + office_health_path, timeout=3) as response:
                 body = response.read(128).decode("utf-8", errors="ignore").strip().lower()
                 if response.status == 200 and body == "true":
                     return True, ""
@@ -533,7 +739,7 @@ def create_app() -> Flask:
 
     def office_download(url: str) -> bytes:
         parsed = urllib.parse.urlsplit(url)
-        docs = urllib.parse.urlsplit(office_docs_url)
+        docs = urllib.parse.urlsplit(office_internal_url)
         candidates = [url]
         if parsed.netloc and parsed.netloc != docs.netloc:
             candidates.append(urllib.parse.urlunsplit((docs.scheme, docs.netloc, parsed.path, parsed.query, parsed.fragment)))
@@ -649,6 +855,16 @@ def create_app() -> Flask:
                 state = read_json(state_path)
                 if int(state.get("document_version") or 0) != version:
                     return
+                prior = state.get("report") if isinstance(state.get("report"), dict) else {}
+                if prior:
+                    new_report["id"] = prior.get("id") or new_report.get("id")
+                    for key in ("origin", "charts", "sources", "report_type", "has_esi", "workspace_job_id"):
+                        if key in prior:
+                            new_report[key] = copy.deepcopy(prior[key])
+                new_report["edited"] = True
+                new_report["workspace_job_id"] = job_id
+                if "charts" in new_report:
+                    new_report["chart_count"] = len(new_report.get("charts") or [])
                 state["report"] = new_report
                 state["editor_finalize"] = {"version": version, "status": "ready", "finished_at": now()}
                 state["updated_at"] = now()
@@ -790,7 +1006,7 @@ def create_app() -> Flask:
                 },
                 "plugins": {
                     "autostart": [OFFICE_AI_PLUGIN_GUID],
-                    "pluginsData": [f"{office_docs_url}/{OFFICE_AI_PLUGIN_PATH}"],
+                    "pluginsData": [f"{office_public_url}/{OFFICE_AI_PLUGIN_PATH}"],
                 },
             },
             "width": "100%",
@@ -798,7 +1014,7 @@ def create_app() -> Flask:
         }
         return jsonify(
             available=True,
-            api_js=f"{office_docs_url}/web-apps/apps/api/documents/api.js",
+            api_js=f"{office_public_url}/web-apps/apps/api/documents/api.js",
             config=config_payload,
             session_id=session_id,
             key=key,
@@ -844,7 +1060,7 @@ def create_app() -> Flask:
             return jsonify(error="OnlyOffice 编辑会话不存在。"), 404
         request_payload = json.dumps({"c": "forcesave", "key": key}).encode("utf-8")
         request_obj = urllib.request.Request(
-            office_docs_url + office_command_path,
+            office_internal_url + office_command_path,
             data=request_payload,
             headers={"Content-Type": "application/json", "Accept": "application/json"},
             method="POST",

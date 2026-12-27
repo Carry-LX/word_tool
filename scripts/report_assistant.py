@@ -12,7 +12,7 @@ from typing import Any
 from docx import Document
 
 import agent_runtime
-from demo_artifacts import public_artifacts
+from demo_artifacts import public_artifacts, public_report_artifacts
 from demo_runtime import PROJECT_DIR, job_root, now, read_json
 
 MAX_MESSAGE_CHARS = 4000
@@ -132,8 +132,13 @@ def build_context(job_id: str, state: dict[str, Any], context: dict[str, Any],
             "origin": report.get("origin") or "",
         }
     artifact_id = _clean_text(context.get("artifact_id"), 160)
-    if artifact_id and state:
-        artifacts = public_artifacts(job_id, state)
+    if artifact_id:
+        if selected_report:
+            artifacts = public_report_artifacts(str(report.get("id") or ""), selected_report)
+        elif state:
+            artifacts = public_artifacts(job_id, state)
+        else:
+            artifacts = []
         selected = next((item for item in artifacts if item.get("id") == artifact_id), None)
         if selected:
             payload["chart"] = {
@@ -192,13 +197,16 @@ def build_context(job_id: str, state: dict[str, Any], context: dict[str, Any],
 def assistant_status() -> dict[str, Any]:
     settings = _llm_settings()
     configured = bool(os.environ.get(settings["api_key_env"], "").strip())
+    active = bool(settings["enabled"] and configured)
+    notice = str(os.environ.get("AI_KEY_NOTICE") or "").strip()[:300]
     return {
-        "configured": bool(settings["enabled"] and configured),
+        "configured": active,
         "enabled": settings["enabled"],
         "provider": settings["provider"],
         "model": settings["model"],
         "api_key_env": settings["api_key_env"],
-        "reason": "" if configured and settings["enabled"] else (
+        "notice": notice if active else "",
+        "reason": "" if active else (
             "AI 助手在配置中已关闭。" if not settings["enabled"] else
             f"尚未配置模型 Key（环境变量 {settings['api_key_env']}）。"
         ),
@@ -237,6 +245,7 @@ def answer_report_question(
     state: dict[str, Any] | None,
     job_id: str = "",
     selected_report: dict[str, Any] | None = None,
+    api_key_override: str = "",
 ) -> dict[str, Any]:
     message = _clean_text(message)
     if not message:
@@ -244,7 +253,7 @@ def answer_report_question(
     settings = _llm_settings()
     if not settings["enabled"]:
         return {"status": "unavailable", "reason": "AI 助手在配置中已关闭。"}
-    api_key = os.environ.get(settings["api_key_env"], "").strip()
+    api_key = (api_key_override or os.environ.get(settings["api_key_env"], "")).strip()
     if not api_key:
         return {
             "status": "unavailable",

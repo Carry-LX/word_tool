@@ -6,13 +6,14 @@ import os
 import signal
 import shutil
 import subprocess
+import sys
 import tempfile
 from lxml import etree as ET
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 from xml.sax.saxutils import escape
 
-from platform_runtime import render_environment, settings
+from platform_runtime import executable, render_environment, settings
 from report_fonts import normalize_docx_fonts
 
 TIMEOUT_SECONDS = 150
@@ -134,8 +135,11 @@ def native_fonts(source: Path, target: Path) -> None:
 
 def update_fields(path: Path) -> dict:
     before = inspect_fields(path)
-    soffice = Path(settings()["field_update_soffice"])
-    with tempfile.TemporaryDirectory(prefix="word_tool_fields_", dir="/private/tmp") as directory:
+    local_settings = settings()
+    configured_soffice = local_settings.get("field_update_soffice") or local_settings.get("soffice")
+    soffice = Path(configured_soffice) if configured_soffice and Path(configured_soffice).is_file() else Path(executable("soffice"))
+    temporary_root = "/private/tmp" if sys.platform == "darwin" and Path("/private/tmp").is_dir() else None
+    with tempfile.TemporaryDirectory(prefix="word_tool_fields_", dir=temporary_root) as directory:
         temporary = Path(directory)
         profile = temporary / "profile"
         command = [str(soffice), f"-env:UserInstallation={profile.as_uri()}",

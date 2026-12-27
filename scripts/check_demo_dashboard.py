@@ -25,9 +25,11 @@ def main():
     client = create_app().test_client()
     bootstrap = client.get("/api/bootstrap").json
     previous_ai_key = os.environ.pop("DEEPSEEK_API_KEY", None)
+    previous_ai_notice = os.environ.get("AI_KEY_NOTICE")
     try:
         ai_status = client.get("/api/ai/status")
         assert ai_status.status_code == 200 and ai_status.json.get("configured") is False
+        assert ai_status.json.get("notice") == ""
         ai_empty = client.post("/api/ai/chat", json={"message": "   "})
         assert ai_empty.status_code == 400
         ai_chat = client.post("/api/ai/chat", json={
@@ -40,6 +42,10 @@ def main():
     finally:
         if previous_ai_key is not None:
             os.environ["DEEPSEEK_API_KEY"] = previous_ai_key
+        if previous_ai_notice is None:
+            os.environ.pop("AI_KEY_NOTICE", None)
+        else:
+            os.environ["AI_KEY_NOTICE"] = previous_ai_notice
     for page_path in ("/overview", "/generate", "/charts", "/reports"):
         page_response = client.get(page_path)
         assert page_response.status_code == 200 and "学科报告 Agent" in page_response.get_data(as_text=True)
@@ -70,8 +76,13 @@ def main():
         assert image_asset.status_code == 200 and image_asset.mimetype == "image/png"
         captured_prompt = {}
         previous_key = os.environ.get("DEEPSEEK_API_KEY")
+        previous_notice = os.environ.get("AI_KEY_NOTICE")
         os.environ["DEEPSEEK_API_KEY"] = "test-key"
+        os.environ["AI_KEY_NOTICE"] = "测试：当前使用共享额度，请尽快添加个人 Key。"
         try:
+            configured_status = client.get("/api/ai/status").json
+            assert configured_status["configured"] is True
+            assert configured_status["notice"] == os.environ["AI_KEY_NOTICE"]
             def fake_chat(_settings, messages, _api_key):
                 captured_prompt["system"] = messages[0]["content"]
                 return {"model": "test-model", "choices": [{"message": {"content": "当前图表展示了 3 个榜单的口径差异。"}}]}
@@ -103,6 +114,10 @@ def main():
                 os.environ.pop("DEEPSEEK_API_KEY", None)
             else:
                 os.environ["DEEPSEEK_API_KEY"] = previous_key
+            if previous_notice is None:
+                os.environ.pop("AI_KEY_NOTICE", None)
+            else:
+                os.environ["AI_KEY_NOTICE"] = previous_notice
     if stage_results:
         for node in latest["stages"]:
             assert not node["result"].get("preview_error")
@@ -189,7 +204,7 @@ def main():
         page.wait_for_function("!document.querySelector('.app-shell').classList.contains('left-collapsed')")
         assert page.locator("#left-sidebar").is_visible() and page.locator("#sidebar-expand").is_hidden()
         assert page.locator("#ai-sidebar").is_visible()
-        assert "当前报告" in page.locator("#ai-scope").inner_text()
+        assert "当前 Word" in page.locator("#ai-scope").inner_text()
         assert page.locator("#ai-sidebar").bounding_box()["width"] >= 300
         ai_workspace_before = page.locator(".workspace-shell").bounding_box()["width"]
         page.locator("#ai-sidebar-collapse").click()
@@ -201,7 +216,7 @@ def main():
         page.wait_for_function("!document.querySelector('.app-shell').classList.contains('ai-collapsed')")
         assert page.locator("#ai-sidebar").is_visible()
         assert not page.locator("#subject").is_visible()
-        page.wait_for_function("document.querySelectorAll('.sample-card').length === 3")
+        page.wait_for_function("document.querySelectorAll('.word-library-item').length > 40")
         page.screenshot(path=str(OUTPUT / "overview-desktop.png"), full_page=True)
 
         page.locator(".nav-item[data-route='generate']").click()
@@ -338,7 +353,8 @@ def main():
             page.wait_for_url("**/reports")
         assert page.locator(".app-page[data-page='reports']").is_visible()
         page.locator("#preview").wait_for(state="visible")
-        page.wait_for_function("!document.getElementById('preview').disabled && document.querySelectorAll('.sample-card').length === 3")
+        page.wait_for_function("!document.getElementById('preview').disabled && !document.getElementById('edit-docx').disabled && document.querySelectorAll('.word-library-item').length > 40")
+        assert page.locator("#edit-docx").is_visible() and page.locator("#edit-docx").is_enabled()
         page.screenshot(path=str(OUTPUT / "reports-desktop.png"), full_page=True)
         page.locator("#preview").click()
         page.wait_for_function("document.getElementById('page-image').complete && document.getElementById('page-image').naturalWidth > 0")
@@ -349,9 +365,14 @@ def main():
             page.locator("#charts-tab").click()
             page.wait_for_function("document.getElementById('charts-tab').getAttribute('aria-selected') === 'true'")
         page.locator("#close-viewer").click()
-        before = page.locator(".sample-card").evaluate_all("rows => rows.map(row => row.dataset.reportId)")
+        before = page.locator(".word-library-item.active").get_attribute("data-report-id")
         page.locator("#sample").click()
-        page.wait_for_function("old => {const ids = Array.from(document.querySelectorAll('.sample-card')).map(row => row.dataset.reportId); return ids.length === 3 && ids.every(id => !old.includes(id));}", arg=before)
+        page.wait_for_function("old => {const id = document.querySelector('.word-library-item.active')?.dataset.reportId; return !!id && id !== old;}", arg=before)
+        assert page.locator("#ai-report-select").input_value() == page.locator(".word-library-item.active").get_attribute("data-report-id")
+        if stage_results and bootstrap.get("latest_job", {}).get("report"):
+            latest_report_id = bootstrap["latest_job"]["report"]["id"]
+            page.locator("#ai-report-select").select_option(latest_report_id)
+            page.wait_for_function("id => document.querySelector('.word-library-item.active')?.dataset.reportId === id", arg=latest_report_id)
 
         # Deep links must render the selected page directly.
         page.goto(f"{base}/charts", wait_until="networkidle")
@@ -397,6 +418,7 @@ def main():
                                               "checks": ["six_esi_bindings", "excluded_two_esi_topics", "input_validation", "cross_origin_guard",
                                                          "random_sampling_and_exclusion", "download_bytes", "real_page_preview", "page_and_chart_navigation",
                                                          "per_artifact_nodes", "artifact_preview", "multi_page_navigation", "deep_links",
+                                                         "word_object_library", "selected_word_edit_button", "word_object_picker_sync", "random_word_selection",
                                                          "onlyoffice_available" if office_up else "onlyoffice_fallback",
                                                          "unified_ai_sidebar", "sidebar_direct_flow", "chart_ai_context", "word_selection_bridge", "ai_chat_api",
                                                          "automatic_selection_no_buttons", "word_selection_live_refresh", "word_image_reference", "editor_full_height",

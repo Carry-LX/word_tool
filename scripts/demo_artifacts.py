@@ -394,6 +394,64 @@ def public_artifacts(job_id: str, state: dict[str, Any]) -> list[dict[str, Any]]
     return output
 
 
+def public_report_artifacts(report_id: str, report: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return chart/table nodes for any catalog or generated Word, including historical reports."""
+    chart_paths = [Path(value).resolve() for value in (report.get("charts") or []) if value]
+    chart_index = {path: index for index, path in enumerate(chart_paths)}
+    run_value = str(report.get("run_dir") or "").strip()
+    run_dir = Path(run_value).resolve() if run_value else None
+    if not run_dir or not run_dir.is_dir():
+        return [{
+            "id": f"chart_{index + 1:02d}", "order": index + 1,
+            "label": path.parent.name or f"分析图表 {index + 1}", "artifact_type": "chart",
+            "status": "generated", "message": "已生成", "preview_url": f"/api/files/{report_id}/chart/{index}",
+            "summary": "这份 Word 的历史图表节点，可预览并交给右侧 AI 继续分析。",
+            "highlights": [], "data_preview": {"file": "", "columns": [], "rows": [], "row_count": 0},
+            "ai": {"status": "not_requested"},
+        } for index, path in enumerate(chart_paths)]
+    progress = progress_from_disk(run_dir)
+    readiness = _readiness_rows(run_dir)
+    output: list[dict[str, Any]] = []
+    for index, item in enumerate(progress):
+        artifact_id = str(item.get("id") or item.get("artifact_id") or "")
+        if not artifact_id:
+            continue
+        artifact_dir = run_dir / "artifacts" / artifact_id
+        info = inspect_artifact(artifact_dir) if artifact_dir.is_dir() else {
+            "artifact_type": "chart" if artifact_id.startswith("figure_") else "table",
+            "has_preview": False, "preview_file": "", "summary": "该素材尚未生成预览。",
+            "highlights": [], "data_preview": {"file": "", "columns": [], "rows": [], "row_count": 0}, "profile": {},
+        }
+        label = item.get("label") or readiness.get(artifact_id, {}).get("label") or artifact_id
+        if label in {"图表与分析素材", "分析素材"} and artifact_id.endswith("_candidate"):
+            label = "US News 权重图（候选）"
+        preview_url = None
+        if info.get("has_preview") and info.get("preview_file"):
+            idx = chart_index.get(Path(str(info["preview_file"])).resolve())
+            if idx is not None:
+                preview_url = f"/api/files/{report_id}/chart/{idx}"
+        status = item.get("status") or ("generated" if preview_url else "skipped")
+        ai_payload = read_json(artifact_dir / "ai_analysis.json", default={}) if artifact_dir.is_dir() else {}
+        output.append({
+            "id": artifact_id, "order": index + 1, "label": label,
+            "artifact_type": item.get("type") or info["artifact_type"], "status": status,
+            "message": _truncate(item.get("message") or ("已生成" if status == "generated" else "已跳过"), 200),
+            "elapsed_seconds": item.get("elapsed_seconds"), "preview_url": preview_url,
+            "summary": info["summary"], "highlights": info["highlights"],
+            "data_preview": info["data_preview"], "ai": _public_ai(ai_payload),
+        })
+    if output:
+        return output
+    return [{
+        "id": f"chart_{index + 1:02d}", "order": index + 1,
+        "label": path.parent.name or f"分析图表 {index + 1}", "artifact_type": "chart",
+        "status": "generated", "message": "已生成", "preview_url": f"/api/files/{report_id}/chart/{index}",
+        "summary": "这份 Word 的历史图表节点，可预览并交给右侧 AI 继续分析。",
+        "highlights": [], "data_preview": {"file": "", "columns": [], "rows": [], "row_count": 0},
+        "ai": {"status": "not_requested"},
+    } for index, path in enumerate(chart_paths)]
+
+
 def artifact_preview_path(job_id: str, state: dict[str, Any], artifact_id: str) -> Path:
     artifact_id = _safe_artifact_id(artifact_id)
     root = _job_dir(job_id)
@@ -457,7 +515,7 @@ def _call_model(messages: list[dict[str, str]], chart_config: dict[str, Any], pr
     )
 
 
-def analyze_artifact(job_id: str, state: dict[str, Any], artifact_id: str, force: bool = False) -> dict[str, Any]:
+def analyze_artifact(job_id: str, state: dict[str, Any], artifact_id: str, force: bool = False, api_key_override: str = "") -> dict[str, Any]:
     artifact_id = _safe_artifact_id(artifact_id)
     run_dir = locate_run_dir(job_id, state)
     if not run_dir:
@@ -488,7 +546,7 @@ def analyze_artifact(job_id: str, state: dict[str, Any], artifact_id: str, force
     base_url = str(chart_config.get("base_url") or llm_config.get("base_url") or "https://api.deepseek.com")
     model = str(chart_config.get("model") or llm_config.get("model") or "deepseek-chat")
     api_key_env = str(chart_config.get("api_key_env") or llm_config.get("api_key_env") or "DEEPSEEK_API_KEY")
-    api_key = os.environ.get(api_key_env, "").strip()
+    api_key = (api_key_override or os.environ.get(api_key_env, "")).strip()
     if not enabled:
         result = {"status": "unavailable", "reason": "图表 AI 解读在配置中已关闭。", "generated_at": now()}
         write_json(cache_path, result)
