@@ -489,3 +489,37 @@ textarea::placeholder,input::placeholder{color:#758684}
 @media(min-width:761px) and (max-width:1120px){
  .editor-open[data-page=reports] .workspace-main{padding-right:52px}
 }
+
+/* A single subject stays selected across the four workspace views. */
+.app-shell.subject-scoped{--left-col:0px;--subject-bar-height:66px}
+.app-shell.subject-scoped .sidebar,.app-shell.subject-scoped #sidebar-expand,.subject-scoped.editor-open[data-page=reports] #subject-bar{display:none}
+.app-shell.subject-scoped:not([data-page=subject]):not(.editor-open) .workspace-main{padding-left:var(--pad)}
+.subject-scoped[data-page=subject] .workspace-shell{display:flex;flex-direction:column;height:100dvh}
+.subject-scoped[data-page=subject] .workspace-main{flex:1;width:100%;min-height:0}
+.subject-scoped .subject-page{height:100%}
+#subject-bar{flex:none;background:#fff;min-height:var(--subject-bar-height);padding:10px var(--pad);gap:12px}
+#subject-switch-select{margin:0;min-width:0;width:min(35%,320px);font-weight:600;color:var(--ink)}
+.subject-nav{display:flex;gap:4px;align-items:center;margin-left:auto}
+.subject-nav a{display:block;border-radius:8px;padding:8px clamp(10px,1.2cqw,18px);color:var(--muted);text-decoration:none;font-weight:550;white-space:nowrap}
+.subject-nav a:hover{background:var(--wash);color:var(--green)}
+.subject-nav a[aria-current]{background:var(--tint);color:var(--green)}
+#enter-subject{padding:2px 0;color:var(--green);font-weight:600;font-size:13px;background:transparent}
+#enter-subject:hover{text-decoration:underline}
+.subject-details{display:flex;gap:4px 16px;align-items:center;flex-wrap:wrap}
+.subject-scoped #enter-subject,.app-shell:not([data-page=subject]) #subject-tools{display:none}
+.subject-scoped:not(.editor-open) .ai-sidebar-toggle{top:78px}
+@media(max-width:760px){
+ #subject-bar{display:grid;grid-template-columns:auto minmax(0,1fr) auto;padding:9px 12px 7px;gap:7px}
+ #subject-switch-select{width:100%}
+ .subject-nav{grid-column:1/-1;width:100%;gap:2px}
+ .subject-nav a{flex:1;text-align:center;padding:7px 0;font-size:13px}
+ .subject-scoped:not([data-page=subject]) #subject-bar{grid-template-columns:auto minmax(0,1fr) 80px}
+ .app-shell.subject-scoped:not([data-page=subject]):not(.editor-open) .workspace-main{padding-left:14px}
+ .app-shell.subject-scoped:not(.editor-open) .ai-sidebar-toggle{top:11px;right:12px}
+}
+.subject-scoped .setup{grid-template-columns:minmax(0,1fr) auto;gap:5px 12px}
+.subject-scoped .setup :is(label,select){display:none}
+.subject-scoped .setup h1{grid-column:1;grid-row:1;margin:0}
+.subject-scoped .setup #start{grid-column:2;grid-row:1}
+.subject-scoped .setup .subject-details{grid-column:1;grid-row:2}
+.subject-scoped .setup .esi-note{grid-column:2;grid-row:2}

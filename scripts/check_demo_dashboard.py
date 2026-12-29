@@ -416,6 +416,25 @@ def main():
                 return image && !image.hidden && image.complete && image.naturalWidth > 0;
             }""")
         page.screenshot(path=str(OUTPUT / "dashboard-mobile.png"), full_page=True)
+        # A task picker choice opens an isolated workspace without starting a job.
+        page.locator(".nav-item[data-route='generate']").click()
+        initial = page.locator("#subject").input_value()
+        code = next(row["code"] for row in rows if row["code"] != initial)
+        allowed = {row["id"] for row in rows if row["code"] == code}
+        page.locator("#subject").select_option(code)
+        page.wait_for_url(f"**/subject/{code}")
+        assert page.locator("#left-sidebar").is_hidden()
+        assert code in page.locator("#subject-chat-scope").inner_text()
+        for route in ("charts", "reports", "generate"):
+            page.locator(f".subject-nav [data-route='{route}']").click()
+            assert page.url == f"{base}/{route}?subject={code}"
+            assert page.locator("#subject-switch-select").input_value() == code
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.reload(wait_until="networkidle")
+        assert page.locator("#ai-report-select").input_value() in allowed
+        assert set(page.locator(".word-library-item").evaluate_all("els => els.map(e => e.dataset.reportId)")) == allowed
+        page.locator("#subject-back").click()
+        assert page.locator("#left-sidebar").is_visible()
         assert not errors, errors
         browser.close()
     write_json(OUTPUT / "smoke_checks.json", {"status": "pass", "report_count": len(rows), "sample_pool_count": first["pool_size"],

@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="同济大学学科报告 Agent 工作台">
 <title>学科报告 Agent</title>
-<link rel="stylesheet" href="/assets/app.css?v=20261229-3"><link rel="stylesheet" href="/assets/preview.css?v=20261229-3"><link rel="stylesheet" href="/assets/stage-results.css?v=20261229-3"><link rel="stylesheet" href="/assets/artifact-editor.css?v=20261229-3"><link rel="stylesheet" href="/assets/workspace.css?v=20261229-3">
+<link rel="stylesheet" href="/assets/app.css?v=20261229-4"><link rel="stylesheet" href="/assets/preview.css?v=20261229-4"><link rel="stylesheet" href="/assets/stage-results.css?v=20261229-4"><link rel="stylesheet" href="/assets/artifact-editor.css?v=20261229-4"><link rel="stylesheet" href="/assets/workspace.css?v=20261229-4">
 </head>
 <body>
 <div class="app-shell">
@@ -26,6 +26,15 @@
   <div class="workspace-shell">
     <button id="sidebar-expand" class="sidebar-expand-button" type="button" aria-controls="left-sidebar" aria-label="展开左侧导航" aria-expanded="false" title="展开左侧导航"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1ZM9 4v16"/></svg></button>
     <button id="ai-sidebar-toggle" class="ai-sidebar-toggle" type="button" aria-controls="ai-sidebar" aria-expanded="false">✦ AI 助手</button>
+    <header class="subject-topbar" id="subject-bar" hidden>
+      <button id="subject-back" class="secondary" type="button" aria-label="返回总览"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>总览</button>
+      <select id="subject-switch-select" aria-label="切换学科工作区"></select>
+      <button id="subject-tools" class="secondary" type="button" aria-controls="subject-panel" aria-expanded="false">资料与推荐问题</button>
+      <nav class="subject-nav" aria-label="学科内导航">
+        <a data-route="subject">学科问答</a><a data-route="generate">任务运行</a>
+        <a data-route="charts">图表解析</a><a data-route="reports">报告审阅</a>
+      </nav>
+    </header>
     <div id="notice" class="notice" role="alert" hidden></div>
     <main class="workspace-main">
       <section class="app-page overview-page" data-page="overview" aria-label="工作台总览">
@@ -59,7 +68,7 @@
       </section>
       <section class="app-page generate-page" data-page="generate" aria-label="任务运行" hidden>
         <section id="workflow" class="workspace" aria-labelledby="flow-title">
-<aside class="setup"><h1>任务运行</h1><label for="subject">目标学科</label><select id="subject" disabled><option>正在读取学科列表…</option></select><div id="subject-details" class="subject-details"></div><div id="esi-note" class="esi-note" hidden>含 ESI 趋势</div><button id="start" class="primary" disabled><span>开始生成报告</span><span aria-hidden="true">↗</span></button></aside>
+<aside class="setup"><h1>任务运行</h1><label for="subject">目标学科</label><select id="subject" disabled><option>正在读取学科列表…</option></select><div class="subject-details"><span id="subject-details"></span><button type="button" id="enter-subject">进入学科工作区 →</button></div><div id="esi-note" class="esi-note" hidden>含 ESI 趋势</div><button id="start" class="primary" disabled><span>开始生成报告</span><span aria-hidden="true">↗</span></button></aside>
 <div class="pipeline"><div class="section-header"><div><h2 id="flow-title">生成进度</h2></div><span id="job-badge" class="badge">等待开始</span></div><div class="pipeline-body"><div id="nodes" class="nodes" aria-label="报告生成进度"></div><aside class="stage-result" aria-labelledby="stage-result-title"><div class="stage-result-head"><span id="stage-result-label">节点结果</span><button id="follow-stage" class="follow-stage" aria-pressed="true">跟随运行 ●</button></div><div id="stage-result-content"><div class="stage-empty"><span aria-hidden="true">↗</span><h3 id="stage-result-title">当前步骤的结果会显示在这里</h3><p>查看匹配记录、分析图表和生成后的报告页面。</p></div></div></aside></div><div class="activity"><div class="activity-icon" id="activity-icon" aria-hidden="true">→</div><div class="activity-copy"><strong id="activity-title">准备开始</strong><p id="activity-message">选定学科后，点击“开始生成报告”。</p></div><time id="elapsed">00:00</time></div><details class="events"><summary>查看运行记录 <span id="event-count">0 条</span></summary><ol id="event-list"></ol><a id="log-link" hidden>下载完整运行日志</a></details></div>
 </section>
       </section>
@@ -110,12 +119,6 @@
         </section>
       </section>
       <section class="app-page subject-page" data-page="subject" aria-label="学科独立工作区" hidden>
-        <header class="subject-topbar">
-          <button id="subject-back" class="secondary" type="button" aria-label="返回总览"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>总览</button>
-          <h1 id="subject-title">学科工作区</h1>
-          <select id="subject-switch-select" aria-label="切换学科工作区"></select>
-          <button id="subject-tools" class="secondary" type="button" aria-controls="subject-panel" aria-expanded="false">资料与推荐问题</button>
-        </header>
         <div class="subject-workspace">
           <section class="subject-chat-pane" aria-label="学科对话">
             <div class="subject-chat-head"><h2><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3Q11 11 19 12Q11 13 10 21Q9 13 1 12Q9 11 10 3ZM19 1v6M16 4h6M19 17v4m-2-2h4"/></svg>学科问答</h2><span id="subject-chat-scope"></span></div>
@@ -163,5 +166,5 @@
   <div id="ai-sidebar-backdrop" class="ai-sidebar-backdrop" hidden></div>
 </div>
 <dialog id="viewer" aria-labelledby="viewer-title"><div class="viewer-top"><div><span id="viewer-origin" class="label"></span><h2 id="viewer-title">报告预览</h2></div><div class="viewer-top-actions"><a id="viewer-download" class="secondary">下载 Word</a><button id="close-viewer" class="icon-button" aria-label="关闭报告预览">×</button></div></div><div class="viewer-controls"><div class="tabs" role="tablist" aria-label="预览类型"><button id="pages-tab" role="tab" aria-selected="true">Word 页面</button><button id="charts-tab" role="tab" aria-selected="false">分析图表</button></div><div class="pager"><button id="previous" class="icon-button" aria-label="上一页">←</button><label for="page-number" class="sr-only">页码</label><input id="page-number" type="number" min="1" value="1"><span id="page-total">/ —</span><button id="next" class="icon-button" aria-label="下一页">→</button><button id="last-page" class="small-button">末页建议</button><button id="fit-page" class="small-button">放大阅读</button></div></div><div class="viewer-body"><aside id="thumbnails" class="thumbnails" aria-label="页面缩略图"></aside><div id="image-stage" class="image-stage fit-page"><img id="page-image" alt="报告页面"><p id="image-state" role="status"></p></div></div></dialog>
-<script src="/assets/app.js?v=20261229-3" defer></script>
+<script src="/assets/app.js?v=20261229-4" defer></script>
 </body></html>

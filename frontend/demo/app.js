@@ -17,6 +17,15 @@ const PAGE_META = {
 };
 let activePage = 'overview';
 let activeSubjectCode = null;
+let reportRequest = 0, pendingReportId = null;
+const subjectRoutes = new Set(['subject', 'generate', 'charts', 'reports']);
+function scopedJob() { return !activeSubjectCode || job?.subject?.code === activeSubjectCode ? job : null; }
+function scopedReports() { return activeSubjectCode ? reportLibrary.filter(row => row.code === activeSubjectCode) : reportLibrary; }
+function selectionKey(code = activeSubjectCode) { return code ? `${SELECTED_REPORT_KEY}:${code}` : SELECTED_REPORT_KEY; }
+function savedReport(rows, code) {
+  try { const id = localStorage.getItem(selectionKey(code)); return rows.find(row => row.id === id); }
+  catch (error) { return null; }
+}
 const subjectChatCache = new Map();
 let overviewChat = loadConversationFromStorage(OVERVIEW_CHAT_STORAGE);
 let bootstrap, job = null, timer = null, current = null, reportLibrary = [], selectedReportId = null, activeWorkspaceId = null, viewed = null, viewMode = 'pages', pageIndex = 0;
@@ -84,9 +93,9 @@ function getSubjectConversation(code) {
   return subjectChatCache.get(code);
 }
 function primaryReportForSubject(code) {
-  if (current?.code === code) return current;
   const rows = reportLibrary.filter(row => row.code === code);
-  return rows.find(row => row.origin === 'current' && !row.edited) || rows.find(row => row.origin === 'current') || rows[0] || null;
+  if (current?.code === code && rows.some(row => row.id === current.id)) return current;
+  return savedReport(rows, code) || rows.find(row => row.origin === 'current' && !row.edited) || rows.find(row => row.origin === 'current') || rows[0] || null;
 }
 function aiStatusText(status = {}) {
   const personal = !!getPersonalApiKey();
@@ -205,7 +214,6 @@ function renderSubjectWorkspace() {
   const primary = primaryReportForSubject(subject.code);
   const hasEsi = (bootstrap.esi_subject_codes || []).includes(subject.code) || reports.some(row => row.has_esi);
   document.title = `${subject.name} · 学科工作区 · 学科报告 Agent`;
-  $('subject-title').textContent = subject.name;
   const input = $('subject-chat-input');
   if (input.dataset.subject !== subject.code) {
     if (input.dataset.subject) subjectDrafts.set(input.dataset.subject, input.value);
@@ -263,13 +271,15 @@ async function sendSubjectChatMessage(messageOverride) {
     conversation.pending = false;
     if (conversation.messages.length > 40) conversation.messages = conversation.messages.slice(-40);
     saveConversationToStorage(`${SUBJECT_CHAT_STORAGE_PREFIX}${subject.code}`, conversation);
-    if (activeSubjectCode === subject.code) renderSubjectWorkspace();
+    if (activePage === 'subject' && activeSubjectCode === subject.code) renderSubjectWorkspace();
   }
 }
 function updateAiScope() {
   const scope = $('ai-scope'); if (!scope) return;
-  const report = current || job?.report || bootstrap?.latest_job?.report;
+  const job = scopedJob();
+  const report = current || (!activeSubjectCode && job?.report);
   if (report) scope.textContent = `当前 Word：${report.name || report.code}`;
+  else if (activeSubjectCode) scope.textContent = `当前学科：${subjectByCode(activeSubjectCode).name}`;
   else if (job?.subject?.name) scope.textContent = `当前任务：${job.subject.name}`;
   else scope.textContent = '当前未选择报告，默认基于工作台上下文。';
   scope.title = scope.textContent;
@@ -314,7 +324,7 @@ function setAiWordImageContext(metadata, source) {
   aiContext.wordKind = 'image';
   aiContext.wordSource = source || 'OnlyOffice';
   aiContext.wordAssetId = metadata.asset_id;
-  aiContext.wordImageUrl = metadata.url || `/api/jobs/${job?.id || ''}/word-selections/${metadata.asset_id}`;
+  aiContext.wordImageUrl = metadata.url || `/api/jobs/${activeWorkspaceId || ''}/word-selections/${metadata.asset_id}`;
   aiContext.wordWidth = Number(metadata.width || 0) || 0;
   aiContext.wordHeight = Number(metadata.height || 0) || 0;
   aiContext.wordMatchedArtifactId = matched.id || '';
@@ -381,6 +391,7 @@ function renderAiSuggestions() {
   else if (aiContext.chartId && hasWordAiContext()) suggestions = ['结合图表解释这段文字', '图表和这段文字是否一致', '指出需要核实的数字'];
   else if (aiContext.chartId) suggestions = ['这张图的核心结论是什么', '有哪些关键数字', '这个口径有什么局限'];
   else if (hasWordAiContext()) suggestions = ['解释这段文字的意思', '这段表述有什么问题', '帮我改得更简洁'];
+  else if (activeSubjectCode && !current) suggestions = subjectSuggestions(null, false);
   else suggestions = current ? [`总结《${current.name}》的核心结论`, '有哪些关键数字？', '列出三点摘要'] : ['这份报告的核心结论是什么', '有哪些关键数字值得关注', '列出三点摘要'];
   box.replaceChildren(...suggestions.map(text => {
     const button = element('button', 'ai-suggestion', text); button.type = 'button';
@@ -391,8 +402,9 @@ function renderAiMessages() {
   const box = $('ai-messages'); if (!box) return;
   if (!aiMessages.length) {
     const empty = element('div', 'ai-empty');
-    empty.append(element('span', 'ai-empty-mark', '✦'), element('h3', '', '围绕当前报告提问'),
-      element('p', '', '我可以解读图表、核对数据或润色选中的文字。'));
+    const subject = subjectByCode(activeSubjectCode);
+    empty.append(element('span', 'ai-empty-mark', '✦'), element('h3', '', subject ? `向${subject.name}学科助手提问` : '围绕当前报告提问'),
+      element('p', '', subject && !current ? '可以先了解学科信息和生成报告所需的材料。' : '我可以解读图表、核对数据或润色选中的文字。'));
     box.replaceChildren(empty); return;
   }
   box.replaceChildren(...aiMessages.map(message => {
@@ -408,7 +420,7 @@ function renderAiMessages() {
   box.scrollTop = box.scrollHeight;
 }
 function updateAiFormState() {
-  $('ai-send').disabled = aiPending;
+  $('ai-send').disabled = aiPending || !!pendingReportId;
   $('ai-send').textContent = aiPending ? '回答中…' : '发送';
 }
 function updateAiInputHeight() {
@@ -458,10 +470,12 @@ function officeSelectionKey(selection) {
 }
 async function uploadOfficeSelectionImage(image) {
   if (!activeWorkspaceId || !current?.id || !image?.src) return null;
+  const cache = officeImageCache;
   const cacheKey = simpleTextHash(image.src);
   if (officeImageCache.has(cacheKey)) return officeImageCache.get(cacheKey);
   try {
     const metadata = await api(`/api/jobs/${activeWorkspaceId}/report/word-selection-image`, {src: image.src, width: image.width, height: image.height});
+    if (cache !== officeImageCache) return null;
     officeImageCache.set(cacheKey, metadata);
     return metadata;
   } catch (error) {
@@ -498,7 +512,7 @@ function handleOfficeBridgePayload(raw) {
   }
   if (!payload || !payload.command) return null;
   if (payload.command === 'aiPluginReady') { officePluginReady = true; return payload; }
-  if (payload.command !== 'aiSelection') return payload;
+  if (payload.command !== 'aiSelection' || $('office-workspace').hidden) return payload;
   const data = payload.data && typeof payload.data === 'object' ? payload.data : payload;
   const selection = normalizeOfficeSelection(data);
   if (selection.kind !== 'none') applyOfficeSelection(selection).catch(error => notice(`Word 选区同步失败：${error.message}`));
@@ -526,7 +540,8 @@ async function openWordEditorFromSidebar() {
   if ((officeEditor && !$('office-workspace').hidden) || !$('editor-dialog').hidden) { go('reports'); return; }
   go('reports');
   if (!current?.id) {
-    const fallback = reportLibrary.find(row => row.id === selectedReportId) || reportLibrary[0];
+    const rows = scopedReports();
+    const fallback = rows.find(row => row.id === selectedReportId) || rows[0];
     if (fallback) await selectReport(fallback.id, {preserveMessages: true});
   }
   if (!current?.id) {
@@ -539,10 +554,11 @@ async function openWordEditorFromSidebar() {
 }
 async function returnToWordSource() { await openWordEditorFromSidebar(); }
 async function sendAiMessage(messageOverride) {
-  if (aiPending) return;
+  if (aiPending || pendingReportId) return;
   const input = $('ai-input');
   const message = String(messageOverride === undefined ? input.value : messageOverride).trim();
   if (!message) { input.focus(); return; }
+  const messages = aiMessages;
   const history = aiMessages.filter(item => item.role === 'user' || item.status === 'ready').slice(-10).map(item => ({role: item.role, content: item.content}));
   input.value = '';
   updateAiInputHeight();
@@ -551,8 +567,9 @@ async function sendAiMessage(messageOverride) {
   aiMessages.push(pending); aiPending = true; updateAiFormState(); renderAiMessages();
   const context = {
     page: activePage,
+    ...(activeSubjectCode ? {scope: 'subject', subject_code: activeSubjectCode} : {}),
     job_id: activeWorkspaceId || current?.workspace_job_id || '',
-    report_id: current?.id || job?.report?.id || '',
+    report_id: current?.id || (!activeSubjectCode && job?.report?.id) || '',
     artifact_id: aiContext.chartId || '',
     word_selection: aiContext.wordKind === 'text' ? (aiContext.wordText || '') : '',
     word_image: aiContext.wordKind === 'image' && aiContext.wordAssetId ? {asset_id: aiContext.wordAssetId} : null,
@@ -576,8 +593,10 @@ async function sendAiMessage(messageOverride) {
   } catch (error) {
     pending.status = 'error'; pending.content = `AI 助手请求失败：${error.message}`; pending.meta = '请稍后重试，或检查本机服务状态。';
   } finally {
-    aiPending = false; updateAiFormState(); renderAiMessages();
-    if (aiMessages.length > 40) aiMessages = aiMessages.slice(-40);
+    if (messages === aiMessages) {
+      aiPending = false; updateAiFormState(); renderAiMessages();
+      if (aiMessages.length > 40) aiMessages = aiMessages.slice(-40);
+    }
   }
 }
 function renderPersonalKeyPage(status = {}) {
@@ -643,29 +662,68 @@ function parseAppPath() {
     try { code = decodeURIComponent(parts[1] || ''); } catch (error) { code = ''; }
     return {route: 'subject', subjectCode: code};
   }
-  return {route: PAGE_META[first] ? first : 'overview', subjectCode: ''};
+  const route = PAGE_META[first] ? first : 'overview';
+  return {route, subjectCode: subjectRoutes.has(route) ? new URLSearchParams(location.search).get('subject') : null};
 }
-function pageFromPath() { return parseAppPath().route; }
 function routePath(route) {
-  if (route === 'subject') return `/subject/${encodeURIComponent(activeSubjectCode || bootstrap?.default_subject_code || '')}`;
-  return route === 'overview' ? '/overview' : `/${route}`;
+  if (route === 'subject') return `/subject/${encodeURIComponent(activeSubjectCode)}`;
+  return `/${route}` + (activeSubjectCode && subjectRoutes.has(route) ? `?subject=${encodeURIComponent(activeSubjectCode)}` : '');
 }
-function updateRouteUi(route, push = false, replace = false, options = {}) {
+async function restoreReportSelection() {
+  const preferred = activeSubjectCode ? primaryReportForSubject(activeSubjectCode) :
+    savedReport(reportLibrary, null) || reportLibrary.find(row => row.id === job?.report?.id)
+      || reportLibrary.find(row => row.code === bootstrap.default_subject_code) || reportLibrary[0];
+  if (preferred) return selectReport(preferred.id, {preserveMessages: true});
+  renderEmptyReportState();
+  renderArtifacts();
+}
+function changeSubjectScope(code) {
+  activeSubjectCode = code;
+  pendingReportId = null;
+  ++reportRequest; ++generation; ++officePollToken; ++editorFinalizeToken;
+  if ($('viewer').open) $('viewer').close();
+  if (officeEditor) destroyOnlyOfficeEditor();
+  showReportWorkspace('review'); editorDoc = null; editorDirty = false;
+  notice('');
+  $('word-search').placeholder = code ? '搜索报告版本或榜单' : '搜索学科名称或学科代码';
+  $('subject').value = code || job?.subject?.code || bootstrap.default_subject_code;
+  updateSubject();
+  $('word-search').value = ''; $('ai-input').value = ''; updateAiInputHeight();
+  aiMessages = []; aiPending = false; updateAiFormState();
+  selectedArtifactId = null; artifactListKey = ''; lastArtifactCount = 0; artifactAiLoading = null;
+  followStage = true; selectedStage = null; resultKey = ''; resultImageId = null;
+  renderEmptyReportState(); renderAiMessages(); renderReportLibrary(); renderJob();
+  if (reportLibraryLoaded) restoreReportSelection().catch(error => notice(error.message));
+}
+function updateRouteUi(route, push = false, replace = false, subjectCode = activeSubjectCode) {
   if (!PAGE_META[route]) route = 'overview';
-  if (route === 'subject') {
-    const candidate = options.subjectCode || activeSubjectCode || bootstrap?.default_subject_code || bootstrap?.subjects?.[0]?.code || '';
-    const selected = subjectByCode(candidate);
-    if (!selected) {
-      notice('未找到这个学科，已返回总览。');
-      route = 'overview'; activeSubjectCode = null;
-    } else activeSubjectCode = selected.code;
-  } else activeSubjectCode = null;
+  const code = subjectRoutes.has(route) ? subjectCode || null : null;
+  const selectedSubject = subjectByCode(code);
+  if ((code || route === 'subject') && !selectedSubject) {
+    updateRouteUi('overview', false, true, null);
+    notice('未找到这个学科，已返回总览。'); return;
+  }
+  if (code !== activeSubjectCode && (officeEditor || editorDirty) && !window.confirm('切换学科将关闭编辑器，未保存的编辑可能丢失。确定继续吗？')) {
+    if (!push) history.pushState({}, '', routePath(activePage));
+    $('subject').value = activeSubjectCode || job?.subject?.code || bootstrap.default_subject_code;
+    $('subject-switch-select').value = activeSubjectCode || ''; return;
+  }
   activePage = route;
+  if (code !== activeSubjectCode) changeSubjectScope(code);
   const meta = PAGE_META[route];
-  const selectedSubject = route === 'subject' ? subjectByCode(activeSubjectCode) : null;
-  document.title = selectedSubject ? `${selectedSubject.name} · 学科工作区 · 学科报告 Agent` : `${meta.title} · 学科报告 Agent`;
+  document.title = `${selectedSubject ? selectedSubject.name + ' · ' : ''}${meta.title} · 学科报告 Agent`;
   const shell = document.querySelector('.app-shell');
   shell.dataset.page = route;
+  shell.classList.toggle('subject-scoped', !!code);
+  $('subject-bar').hidden = !code;
+  if (code) {
+    $('subject-switch-select').value = code;
+    document.querySelectorAll('.subject-nav a').forEach(link => {
+      link.href = routePath(link.dataset.route);
+      if (link.dataset.route === route) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
+  }
   if ($('ai-sidebar').classList.contains('open')) closeAiSidebar();
   showSubjectTools(false);
   const noticeTarget = route === 'subject' || route === 'overview' ? $(`${route}-chat-form`) : $('ai-messages');
@@ -674,8 +732,8 @@ function updateRouteUi(route, push = false, replace = false, options = {}) {
   document.querySelectorAll('.app-page').forEach(page => { page.hidden = page.dataset.page !== route; });
   document.querySelectorAll('.nav-item').forEach(item => { const active = item.dataset.route === route; item.classList.toggle('active', active); if (active) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current'); });
   const path = routePath(route);
-  if (push) { if (location.pathname !== path) history.pushState({route, subjectCode: activeSubjectCode || ''}, '', path); }
-  else if (replace) { if (location.pathname !== path) history.replaceState({route, subjectCode: activeSubjectCode || ''}, '', path); }
+  if (push) { if (location.pathname + location.search !== path) history.pushState({route, subjectCode: activeSubjectCode || ''}, '', path); }
+  else if (replace) { if (location.pathname + location.search !== path) history.replaceState({route, subjectCode: activeSubjectCode || ''}, '', path); }
   if (route === 'generate') renderStageResult();
   if (route === 'charts') renderArtifacts();
   if (route === 'reports') { updateEditButton(); revealSelectedReport(); }
@@ -686,8 +744,7 @@ function go(route) { updateRouteUi(route, true); }
 function openSubject(code) {
   const selected = subjectByCode(code);
   if (!selected) { notice('未找到这个学科。'); return false; }
-  activeSubjectCode = selected.code;
-  updateRouteUi('subject', true);
+  updateRouteUi('subject', true, false, selected.code);
   return true;
 }
 function jobStatusText(status) { return ({pending: '等待中', running: '执行中', success: '已完成', error: '需处理'}[status] || '待命'); }
@@ -735,6 +792,7 @@ function metricText(node) {
   return ({data: () => `${m.checked_inputs || 0} 项输入已检查`, resolve: () => `${m.ranking_records || 0} 条排名记录`, sources: () => `${m.available_sources || 0} 个可用榜单`, artifacts: () => `${m.generated_artifacts ?? m.completed_artifacts ?? 0} 项素材已生成`, word: () => 'Word 文件已保存', qa: () => `${m.page_count || 0} 页 · ${m.chart_count || 0} 张分析图`}[node.id] || (() => ''))();
 }
 function renderJob() {
+  const job = scopedJob();
   const stages = job ? job.stages : bootstrap.stages.map(row => ({...row, status: 'pending', message: row.description}));
   $('nodes').replaceChildren(...stages.map((node, index) => {
     const container = element('article', `node ${node.status}`);
@@ -752,8 +810,8 @@ function renderJob() {
   const completed = stages.filter(row => row.status === 'success').length;
   const statusLabel = !job ? '等待开始' : job.status === 'success' ? '已完成' : job.status === 'error' ? '运行中断' : `进行中 ${completed} / ${stages.length}`;
   $('job-badge').textContent = statusLabel; $('job-badge').className = `badge ${job?.status || ''}`;
-  $('start').disabled = !!busy(); $('subject').disabled = !!busy();
-  $('start').querySelector('span').textContent = busy() ? '正在生成报告…' : '开始生成报告';
+  $('start').disabled = !!busy(); $('subject').disabled = false;
+  $('start').querySelector('span').textContent = busy() ? (job ? '正在生成报告…' : '其他任务运行中') : '开始生成报告';
   $('activity-icon').textContent = job?.status === 'success' ? '✓' : job?.status === 'error' ? '!' : '→';
   $('activity-title').textContent = active ? active.name : job?.status === 'success' ? '报告已生成并完成页面检查' : job?.status === 'error' ? '本次生成未完成' : '准备开始';
   $('activity-message').textContent = job?.status === 'error' ? job.error : active ? active.message : job?.status === 'success' ? `${job.subject.name} · 可在下方预览并下载 Word` : '选定学科后，点击“开始生成报告”。';
@@ -775,6 +833,7 @@ function renderJob() {
 function artifactStatusText(status) { return ({generated: '已生成', running: '绘制中', pending: '等待中', skipped: '已跳过', error: '失败'}[status] || status || '等待中'); }
 function artifactTypeText(type) { return type === 'chart' ? '图表' : '表格'; }
 function renderArtifacts() {
+  const job = scopedJob();
   const ownerMatches = !current?.id || (job?.report?.id === current.id);
   const reportArtifacts = Array.isArray(current?.artifacts) ? current.artifacts : null;
   const list = reportArtifacts && reportArtifacts.length ? reportArtifacts : (ownerMatches && Array.isArray(job?.artifacts) ? job.artifacts : []);
@@ -898,14 +957,17 @@ async function analyzeSelectedArtifact() {
     await sendAiMessage(prompt).catch(error => notice(`AI 解析失败：${error.message}`));
     return;
   }
+  const jobId = job.id, report = current;
   artifactAiLoading = artifactId; renderArtifacts();
   try {
-    await api(`/api/jobs/${job.id}/artifacts/${encodeURIComponent(artifactId)}/analyze`, {force: false}, {personalKey: true});
-    job = (await api(`/api/jobs/${job.id}`)).job; artifactListKey = '';
+    await api(`/api/jobs/${jobId}/artifacts/${encodeURIComponent(artifactId)}/analyze`, {force: false}, {personalKey: true});
+    const updated = (await api(`/api/jobs/${jobId}`)).job;
+    if (report !== current || jobId !== scopedJob()?.id) return;
+    job = updated; artifactListKey = '';
     if (current?.id) await showCurrent({id: current.id});
     renderJob();
   } catch (error) { notice(`AI 解析失败：${error.message}`); }
-  finally { artifactAiLoading = null; renderArtifacts(); }
+  finally { if (artifactAiLoading === artifactId && jobId === scopedJob()?.id) { artifactAiLoading = null; renderArtifacts(); } }
 }
 function updateEditButton() {
   const canEdit = !!(current && current.id);
@@ -926,7 +988,9 @@ function showReportWorkspace(mode) {
 async function ensureActiveWorkspace() {
   if (!current?.id) return '';
   if (activeWorkspaceId) return activeWorkspaceId;
-  const result = await api(`/api/reports/${current.id}/workspace`, {});
+  const report = current;
+  const result = await api(`/api/reports/${report.id}/workspace`, {});
+  if (current !== report) return '';
   activeWorkspaceId = result.workspace_job_id || '';
   current.workspace_job_id = activeWorkspaceId;
   const item = reportLibrary.find(row => row.id === current.id);
@@ -945,6 +1009,7 @@ async function openDocumentEditor() {
   $('editor-blocks').replaceChildren(); $('editor-preview-stage').dataset.empty = '正在生成真实分页预览…'; $('editor-page-image').removeAttribute('src'); $('save-document').disabled = true;
   showReportWorkspace('editor'); $('editor-dialog').focus();
   api(`/api/jobs/${workspaceId}/report/editor`).then(payload => {
+    if (workspaceId !== activeWorkspaceId) return;
     editorDoc = payload; renderEditor(payload); $('editor-status').textContent = '已加载真实 Word 分页与文字内容；选区会自动同步到右侧 AI 助手。';
   }).catch(error => { $('editor-status').textContent = `读取失败：${error.message}`; });
 }
@@ -1152,6 +1217,7 @@ async function openOnlyOfficeEditor() {
   resetOnlyOfficeHost();
   try {
     const response = await api(`/api/jobs/${workspaceId}/report/office/config`);
+    if (token !== officePollToken) return;
     if (!response.available) {
       showReportWorkspace('review');
       notice(`${response.reason || 'OnlyOffice 文档服务暂时不可用'} 已切换到轻量文本编辑器。`);
@@ -1239,6 +1305,7 @@ async function closeOnlyOfficeEditor() {
   }
 }
 function renderStageResult() {
+  const job = scopedJob();
   const stages = job?.stages || bootstrap.stages;
   if (followStage) selectedStage = stages.find(node => node.status === 'running')?.id || stages.filter(node => node.status === 'success').at(-1)?.id || stages[0].id;
   const node = stages.find(node => node.id === selectedStage) || stages[0];
@@ -1293,6 +1360,7 @@ function renderStageResult() {
   }
 }
 function renderElapsed() {
+  const job = scopedJob();
   let seconds = job?.started_at ? Math.max(0, Math.floor(((job.finished_at ? Date.parse(job.finished_at) : Date.now()) - Date.parse(job.started_at)) / 1000)) : 0;
   $('elapsed').textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 }
@@ -1308,13 +1376,14 @@ function sortReportLibrary(rows) {
   });
 }
 function setSelectedReportStorage(identifier) {
-  try { if (identifier) localStorage.setItem(SELECTED_REPORT_KEY, identifier); else localStorage.removeItem(SELECTED_REPORT_KEY); } catch (error) { /* storage may be unavailable */ }
+  try { if (identifier) localStorage.setItem(selectionKey(), identifier); else localStorage.removeItem(selectionKey()); } catch (error) { /* storage may be unavailable */ }
 }
 function renderReportObjectPicker() {
+  const reportLibrary = scopedReports();
   const select = $('ai-report-select'), meta = $('ai-report-object-meta'); if (!select || !meta) return;
   if (!reportLibrary.length) {
     select.replaceChildren(element('option', '', '暂无 Word'));
-    select.value = ''; select.disabled = true; $('ai-edit-word').disabled = true;
+    select.options[0].value = ''; select.disabled = true; $('ai-edit-word').disabled = true;
     meta.textContent = '还没有可用的 Word，请先生成一份报告。';
     return;
   }
@@ -1323,13 +1392,17 @@ function renderReportObjectPicker() {
     const option = element('option', '', `【${reportBadgeLabel(report)}】${report.name} (${report.code})`);
     option.value = report.id; options.push(option);
   });
-  select.replaceChildren(...options); select.disabled = false; select.value = selectedReportId || '';
+  select.replaceChildren(...options); select.disabled = false; select.value = pendingReportId || selectedReportId || '';
+  if (pendingReportId) {
+    $('ai-edit-word').disabled = true; meta.textContent = '正在加载报告…'; return;
+  }
   $('ai-edit-word').disabled = !current?.id;
   meta.textContent = current?.id
     ? `${current.page_count || 0} 页 · ${current.sources?.length || 0} 个榜单`
     : '选择后，预览、编辑和 AI 问答都会针对同一个 Word。';
 }
 function renderReportLibrary() {
+  const reportLibrary = scopedReports();
   const listBox = $('word-library-list'); if (!listBox) return;
   const query = ($('word-search')?.value || '').trim().toLowerCase();
   const visible = reportLibrary.filter(report => {
@@ -1357,9 +1430,9 @@ function renderReportLibrary() {
     main.addEventListener('click', () => selectReport(report.id).catch(error => notice(error.message)));
     const actions = element('div', 'word-item-actions');
     const edit = element('button', 'word-mini-btn', '编辑'); edit.type = 'button'; edit.setAttribute('aria-label', `编辑 ${report.name}`);
-    edit.addEventListener('click', () => selectReport(report.id).then(() => openOnlyOfficeEditor()).catch(error => notice(error.message)));
+    edit.addEventListener('click', () => selectReport(report.id).then(report => report && openOnlyOfficeEditor()).catch(error => notice(error.message)));
     const preview = element('button', 'word-mini-btn', '预览'); preview.type = 'button'; preview.setAttribute('aria-label', `预览 ${report.name}`);
-    preview.addEventListener('click', () => selectReport(report.id).then(() => current && openViewer(current)).catch(error => notice(error.message)));
+    preview.addEventListener('click', () => selectReport(report.id).then(report => report && openViewer(report)).catch(error => notice(error.message)));
     const remove = element('button', 'word-mini-btn danger', '删除'); remove.type = 'button'; remove.setAttribute('aria-label', `删除 ${report.name}`);
     remove.addEventListener('click', () => deleteReport(report).catch(error => notice(error.message)));
     actions.append(edit, preview, remove); item.append(main, actions);
@@ -1388,13 +1461,14 @@ async function refreshReportLibrary() {
   return reportLibrary;
 }
 function renderEmptyReportState() {
-  current = null; selectedReportId = null; activeWorkspaceId = null; setSelectedReportStorage('');
+  current = null; selectedReportId = null; activeWorkspaceId = null;
+  $('ai-input').placeholder = activeSubjectCode ? `向${subjectByCode(activeSubjectCode).name}学科助手提问…` : '针对当前报告、图表或 Word 选区提问…';
   $('current-label').textContent = '暂无 Word'; $('current-label').className = 'label';
   $('current-pages').textContent = ''; $('current-code').textContent = '—'; $('current-name').textContent = '暂无 Word';
   $('current-meta').textContent = '请先在“任务运行”生成一份报告。'; $('current-tags').replaceChildren();
   $('current-cover').replaceChildren(element('div', 'empty-page', '暂无 Word')); $('current-cover').disabled = true;
   $('download').hidden = true; $('current-status').textContent = '生成完成后会自动选中新 Word。';
-  $('sample').disabled = reportLibrary.length < 2;
+  $('sample').disabled = scopedReports().length < 2;
   resetAiContext(); updateEditButton(); updateAiScope(); renderReportObjectPicker(); renderOverview();
 }
 function renderCurrentReport() {
@@ -1411,23 +1485,36 @@ function renderCurrentReport() {
   $('edit-docx').disabled = false; $('delete-report').disabled = false; $('ask-ai-word').disabled = false;
   currentLabel(); updateEditButton(); renderOverview(); updateAiScope();
   const input = $('ai-input'); if (input) input.placeholder = `询问《${detail.name}》或引用内容…`;
-  if (activePage === 'charts') renderArtifacts();
+  renderArtifacts();
+  if (activePage === 'subject') renderSubjectWorkspace();
 }
 async function selectReport(identifier, options = {}) {
+  const request = ++reportRequest;
   if (!identifier) { renderEmptyReportState(); return null; }
   const wasOpen = !$('office-workspace').hidden || !$('editor-dialog').hidden;
-  const detail = await api(`/api/reports/${encodeURIComponent(identifier)}`);
+  pendingReportId = identifier; renderReportObjectPicker(); updateAiFormState();
+  let detail;
+  try {
+    detail = await api(`/api/reports/${encodeURIComponent(identifier)}`);
+    if (request !== reportRequest) return null;
+    if (activeSubjectCode && detail.code !== activeSubjectCode) throw new Error('该报告不属于当前学科。');
+  } catch (error) {
+    if (request !== reportRequest) return null;
+    pendingReportId = null; renderReportObjectPicker(); throw error;
+  } finally {
+    if (request === reportRequest) { pendingReportId = null; updateAiFormState(); }
+  }
   const changed = !current || current.id !== detail.id || selectedReportId !== detail.id;
   if (officeEditor) destroyOnlyOfficeEditor();
   if (wasOpen) showReportWorkspace('review');
   current = detail; selectedReportId = detail.id; activeWorkspaceId = detail.workspace_job_id || null;
   setSelectedReportStorage(detail.id);
-  if (changed) resetAiContext();
+  if (changed) { selectedArtifactId = null; resetAiContext(); }
   if (changed && !options.preserveMessages) {
     aiMessages = []; aiPending = false; updateAiFormState(); renderAiMessages();
   }
   renderCurrentReport(); renderReportLibrary();
-  if (changed) renderAiSuggestions();
+  if (changed) { renderAiMessages(); renderAiSuggestions(); }
   if (options.navigate) go('reports');
   return current;
 }
@@ -1443,6 +1530,7 @@ async function deleteReport(report) {
     : `确定删除 Word《${report.name}》吗？它的编辑版本和生成结果都会从服务器删除。`;
   if (!window.confirm(message)) return false;
   const deletingSelected = current?.id === report.id || selectedReportId === report.id;
+  const request = reportRequest;
   const deletedWorkspace = deletingSelected ? activeWorkspaceId : (report.workspace_job_id || '');
   if (officeEditor) destroyOnlyOfficeEditor();
   if ($('viewer').open) $('viewer').close();
@@ -1453,12 +1541,12 @@ async function deleteReport(report) {
   if (deletedJob) job = bootstrap.latest_job || null;
   else job = job || bootstrap.latest_job || null;
   renderJob(); await refreshReportLibrary();
-  if (deletingSelected) {
+  if (request !== reportRequest) return true;
+  if (deletingSelected && current?.id === report.id) {
     aiMessages = []; aiPending = false; updateAiFormState(); renderAiMessages(); resetAiContext();
-    const stored = (() => { try { return localStorage.getItem(SELECTED_REPORT_KEY); } catch (error) { return ''; } })();
-    const next = reportLibrary.find(row => row.id === stored && row.id !== report.id) || reportLibrary[0];
-    if (next) await selectReport(next.id, {});
-    else renderEmptyReportState();
+    setSelectedReportStorage('');
+    renderEmptyReportState();
+    await restoreReportSelection();
   } else {
     renderReportLibrary();
   }
@@ -1466,11 +1554,12 @@ async function deleteReport(report) {
   return true;
 }
 function sampleReports() {
+  const reportLibrary = scopedReports();
   if (!reportLibrary.length) return Promise.resolve(null);
   const pool = reportLibrary.filter(row => row.id !== selectedReportId);
   const candidates = pool.length ? pool : reportLibrary;
   const report = candidates[Math.floor(Math.random() * candidates.length)];
-  return selectReport(report.id).then(() => notice(`已选中 Word《${report.name}》。`));
+  return selectReport(report.id).then(selected => selected && notice(`已选中 Word《${report.name}》。`));
 }
 function schedulePoll() { clearTimeout(timer); if (busy()) timer = setTimeout(pollJob, 900); }
 async function pollJob() {
@@ -1481,23 +1570,26 @@ async function pollJob() {
       const shouldOpenReport = activePage === 'generate';
       await refreshReportLibrary();
       $('report-count').textContent = reportLibrary.length;
-      if (generatedId) {
-        await selectReport(generatedId, {preserveMessages: false});
+      if (generatedId && scopedJob()?.report?.id === generatedId && !officeEditor && !editorDirty) {
+        if (!await selectReport(generatedId, {preserveMessages: false})) return;
         notice(`本次生成的 Word《${current?.name || job.subject?.name || ''}》已自动选中。`);
-        if (shouldOpenReport) go('reports');
+        if (shouldOpenReport && activePage === 'generate') go('reports');
       }
-    } else if (job.status === 'error') notice(job.error);
+    } else if (scopedJob()?.status === 'error') notice(job.error);
   } catch (error) { notice(`进度连接暂时中断：${error.message} 页面会继续尝试读取本次任务。`); }
   schedulePoll();
 }
 async function startJob() {
   if (busy()) return;
+  const code = activeSubjectCode || $('subject').value;
+  if (!activeSubjectCode) updateRouteUi('generate', true, false, code);
+  if (activeSubjectCode !== code) return;
   notice(''); $('start').disabled = true;
   followStage = true; resultImageId = null; resultKey = '';
   aiMessages = []; aiPending = false; updateAiFormState(); renderAiMessages(); resetAiContext();
   artifacts = []; selectedArtifactId = null; artifactListKey = ''; lastArtifactCount = 0; $('artifact-explorer').hidden = true;
   try {
-    job = (await api('/api/jobs', {subject_code: $('subject').value}, {personalKey: true})).job;
+    job = (await api('/api/jobs', {subject_code: code}, {personalKey: true})).job;
     renderJob(); schedulePoll();
   } catch (error) { notice(error.message); if (!busy()) $('start').disabled = false; }
 }
@@ -1540,7 +1632,8 @@ function renderViewer(rebuild = false) {
   Array.from($('thumbnails').children).forEach((button, index) => {button.classList.toggle('selected', index === pageIndex); button.setAttribute('aria-current', String(index === pageIndex));});
 }
 function movePage(offset) { if (!viewed) return; pageIndex += offset; renderViewer(); }
-$('subject').addEventListener('change', () => {updateSubject(); if (job && !busy()) {job = null; renderJob(); notice('');}});
+$('subject').addEventListener('change', event => openSubject(event.target.value));
+$('enter-subject').addEventListener('click', () => openSubject($('subject').value));
 $('follow-stage').addEventListener('click', () => {followStage = !followStage; resultKey = ''; resultImageId = null; renderStageResult();});
 $('start').addEventListener('click', startJob);
 $('sample').addEventListener('click', () => sampleReports().catch(error => notice(error.message)));
@@ -1596,10 +1689,10 @@ $('ai-form').addEventListener('submit', event => {event.preventDefault(); sendAi
 $('ai-input').addEventListener('input', updateAiInputHeight);
 $('ai-input').addEventListener('keydown', event => {if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {event.preventDefault(); sendAiMessage();}});
 async function openLatestReport(route) {
-  const id = (job || bootstrap.latest_job)?.report?.id;
+  const id = scopedJob()?.report?.id;
   if (!id) { go(route); return; }
   try {
-    if (current?.id !== id) await selectReport(id);
+    if (current?.id !== id && !await selectReport(id)) return;
     go(route);
   } catch (error) { notice(error.message); }
 }
@@ -1623,16 +1716,8 @@ $('subject-generate-open').addEventListener('click', async () => {
   $('subject').value = subject.code; updateSubject(); go('generate');
   await startJob();
 });
-$('subject-word-open').addEventListener('click', async () => {
-  const report = primaryReportForSubject(activeSubjectCode); if (!report) return;
-  try { await selectReport(report.id, {preserveMessages: true}); go('reports'); }
-  catch (error) { notice(error.message); }
-});
-$('subject-charts-open').addEventListener('click', async () => {
-  const report = primaryReportForSubject(activeSubjectCode); if (!report) return;
-  try { await selectReport(report.id, {preserveMessages: true}); go('charts'); }
-  catch (error) { notice(error.message); }
-});
+$('subject-word-open').addEventListener('click', () => go('reports'));
+$('subject-charts-open').addEventListener('click', () => go('charts'));
 $('sidebar-collapse').addEventListener('click', () => setLeftSidebarCollapsed(true));
 $('sidebar-expand').addEventListener('click', () => setLeftSidebarCollapsed(false));
 $('ai-sidebar-collapse').addEventListener('click', () => setAiSidebarCollapsed(true));
@@ -1680,7 +1765,7 @@ window.matchMedia('(max-width: 1120px)').addEventListener('change', () => {
   closeAiSidebar();
   setAiSidebarCollapsed(document.querySelector('.app-shell').classList.contains('ai-collapsed'), false);
 });
-window.addEventListener('popstate', () => { const next = parseAppPath(); activeSubjectCode = next.subjectCode || null; updateRouteUi(next.route, false); });
+window.addEventListener('popstate', () => { const next = parseAppPath(); if (bootstrap) updateRouteUi(next.route, false, false, next.subjectCode); });
 setInterval(() => {if (busy()) renderElapsed();}, 1000);
 
 (async function init() {
@@ -1701,17 +1786,11 @@ setInterval(() => {if (busy()) renderElapsed();}, 1000);
     job = fresh && !['pending', 'running'].includes(bootstrap.latest_job?.status) ? null : bootstrap.latest_job;
     if (job) {$('subject').value = job.subject.code; updateSubject();}
     renderJob(); $('sample').disabled = false;
-    const initialRoute = parseAppPath(); activeSubjectCode = initialRoute.subjectCode || null;
-    updateRouteUi(initialRoute.route, false, true);
-    await initializeAi();
-    await refreshReportLibrary();
-    let stored = ''; try { stored = localStorage.getItem(SELECTED_REPORT_KEY) || ''; } catch (error) { stored = ''; }
-    const preferred = reportLibrary.find(row => row.id === stored)
-      || (job?.report ? reportLibrary.find(row => row.id === job.report.id) : null)
-      || reportLibrary.find(row => row.code === bootstrap.default_subject_code)
-      || reportLibrary[0];
-    if (preferred) await selectReport(preferred.id, {preserveMessages: true});
-    else renderEmptyReportState();
+    const initialRoute = parseAppPath();
+    updateRouteUi(initialRoute.route, false, true, initialRoute.subjectCode);
     schedulePoll();
+    initializeAi();
+    await refreshReportLibrary();
+    await restoreReportSelection();
   } catch (error) {notice(`工作台未能初始化：${error.message}`);}
 })();
