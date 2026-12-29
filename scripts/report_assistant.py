@@ -107,8 +107,95 @@ def report_excerpt(state: dict[str, Any], max_chars: int = MAX_REPORT_EXCERPT_CH
     return _extract_docx_excerpt(path, max_chars)
 
 
+def build_scope_context(scope: str, subject_code: str, subject_rows: list[dict[str, Any]],
+                        report_rows: list[dict[str, Any]], university: str,
+                        esi_codes: list[str] | None = None) -> dict[str, Any] | None:
+    """Build a compact, authoritative catalog for cross-subject or isolated-subject chat."""
+    if scope not in {"all_subjects", "subject"}:
+        return None
+    by_code: dict[str, list[dict[str, Any]]] = {}
+    for row in report_rows or []:
+        code = str((row or {}).get("code") or "").strip()
+        if code:
+            by_code.setdefault(code, []).append(row)
+    esi_set = {str(code) for code in (esi_codes or [])}
+
+    def report_metadata(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": str(row.get("id") or ""),
+            "name": str(row.get("name") or ""),
+            "code": str(row.get("code") or ""),
+            "report_type": str(row.get("report_type") or ""),
+            "origin": str(row.get("origin") or ""),
+            "edited": bool(row.get("edited")),
+            "page_count": row.get("page_count"),
+            "chart_count": row.get("chart_count"),
+            "sources": list(row.get("sources") or []),
+            "qa_status": str(row.get("qa_status") or ""),
+            "has_esi": bool(row.get("has_esi")),
+        }
+
+    def subject_entry(subject: dict[str, Any]) -> dict[str, Any]:
+        code = str(subject.get("code") or "")
+        rows = by_code.get(code, [])
+        primary = rows[0] if rows else {}
+        highlights: list[str] = []
+        if primary:
+            try:
+                artifacts = public_report_artifacts(str(primary.get("id") or ""), primary)
+            except Exception:
+                artifacts = []
+            for artifact in artifacts:
+                if artifact.get("status") != "generated":
+                    continue
+                summary = _clean_text(artifact.get("summary") or "", 210)
+                if not summary or summary.startswith("这份 Word 的历史图表节点"):
+                    continue
+                label = _clean_text(artifact.get("label") or artifact.get("id") or "素材", 80)
+                highlights.append(f"{label}：{summary}")
+                if len(highlights) >= 4:
+                    break
+        payload: dict[str, Any] = {
+            "code": code,
+            "name": str(subject.get("name") or ""),
+            "college": str(subject.get("college") or ""),
+            "has_esi": code in esi_set or any(bool(row.get("has_esi")) for row in rows),
+            "report_count": len(rows),
+        }
+        if primary:
+            payload["primary_report"] = report_metadata(primary)
+            payload["artifact_highlights"] = highlights
+        if rows:
+            payload["reports"] = [report_metadata(row) for row in rows]
+        return payload
+
+    if scope == "subject":
+        subject = next((row for row in subject_rows or [] if str(row.get("code") or "") == subject_code), None)
+        if not subject:
+            return None
+        selected = subject_entry(subject)
+        return {
+            "scope": "subject",
+            "university": university,
+            "subject": selected,
+            "reports": selected.get("reports") or [],
+        }
+    entries = [subject_entry(subject) for subject in subject_rows or []]
+    generated = [entry for entry in entries if entry.get("report_count")]
+    return {
+        "scope": "all_subjects",
+        "university": university,
+        "subject_count": len(entries),
+        "report_count": len(report_rows or []),
+        "subjects_with_reports": len(generated),
+        "esi_subject_count": sum(1 for entry in entries if entry.get("has_esi")),
+        "subjects": entries,
+    }
+
+
 def build_context(job_id: str, state: dict[str, Any], context: dict[str, Any],
-                  selected_report: dict[str, Any] | None = None) -> dict[str, Any]:
+                  selected_report: dict[str, Any] | None = None,
+                  scope_context: dict[str, Any] | None = None) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "page": _clean_text(context.get("page"), 80),
         "university": state.get("university") or "",
@@ -191,6 +278,8 @@ def build_context(job_id: str, state: dict[str, Any], context: dict[str, Any],
         excerpt = report_excerpt(state)
     if excerpt:
         payload["report_excerpt"] = excerpt
+    if scope_context:
+        payload["scope_context"] = scope_context
     return payload
 
 
@@ -246,6 +335,7 @@ def answer_report_question(
     job_id: str = "",
     selected_report: dict[str, Any] | None = None,
     api_key_override: str = "",
+    scope_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     message = _clean_text(message)
     if not message:
@@ -267,10 +357,19 @@ def answer_report_question(
         content = _clean_text(item.get("content"), 3000)
         if role in {"user", "assistant"} and content:
             safe_history.append({"role": role, "content": content})
-    context_payload = build_context(job_id, state or {}, context or {}, selected_report=selected_report)
+    context_payload = build_context(job_id, state or {}, context or {}, selected_report=selected_report,
+                                    scope_context=scope_context)
     context_json = json.dumps(context_payload, ensure_ascii=False)
+    scope_name = str((scope_context or {}).get("scope") or "")
+    if scope_name == "all_subjects":
+        scope_hint = "当前是跨学科对话：依据 scope_context 中的全学科目录和报告概况回答，比较时说明各自口径，不能从缺失信息推断结论。\n"
+    elif scope_name == "subject":
+        scope_hint = "当前是单学科隔离对话：只依据该学科配置、所属报告及当前引用材料回答，不混入其他学科的事实。\n"
+    else:
+        scope_hint = ""
     system_prompt = (
         "你是“学科报告 Agent”的统一助手。用简洁、准确的中文回答用户问题。\n"
+        + scope_hint +
         "只能依据下方 CONTEXT 中提供的真实报告、当前图表数据、Word 选区、Word 图片（含匹配图表真实数据）和对话内容作答；"
         "如果上下文没有相关信息，要直接说明没有在提供的材料中找到，并指出用户可以在当前报告中查看哪里或引用哪段文字。"
         "不要把推断写成事实，不要编造数字、来源或引用。涉及具体数值时，只能使用 CONTEXT 中出现的数值。"
@@ -299,6 +398,9 @@ def answer_report_question(
                 "has_word_selection": bool(context_payload.get("word_selection")),
                 "word_image": bool(context_payload.get("word_image")),
                 "word_image_match": ((context_payload.get("word_image") or {}).get("matched_chart") or {}).get("label") or "",
+                "scope": scope_name,
+                "scope_subject_count": int((scope_context or {}).get("subject_count") or 0),
+                "scope_report_count": int((scope_context or {}).get("report_count") or 0),
             },
         }
     except Exception as error:

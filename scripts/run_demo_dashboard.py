@@ -26,7 +26,7 @@ from demo_artifacts import analyze_artifact, artifact_preview_path, inspect_arti
 from demo_catalog import catalog, public_report, report_record, sample_reports, subjects
 from demo_document_editor import apply_document_edits, document_payload
 from demo_runtime import PROJECT_DIR, configuration, job_root, now, read_json, write_json
-from report_assistant import answer_report_question, assistant_status
+from report_assistant import answer_report_question, assistant_status, build_scope_context
 
 FRONTEND = PROJECT_DIR / "frontend/demo"
 AUTO_OPEN_BROWSER = os.environ.get("REPORT_DEMO_OPEN_BROWSER", "0") == "1"
@@ -419,7 +419,8 @@ def create_app() -> Flask:
     @app.get("/charts")
     @app.get("/reports")
     @app.get("/settings")
-    def index():
+    @app.get("/subject/<subject_code>")
+    def index(subject_code=None):
         # Always return the local dashboard HTML. Conditional GET on a reused
         # localhost port can otherwise keep a previous app's cached page alive.
         return send_from_directory(FRONTEND, "index.html", conditional=False, max_age=0)
@@ -460,14 +461,25 @@ def create_app() -> Flask:
             return jsonify(error="问题过长，请控制在 4000 字以内。"), 400
         history = body.get("history") if isinstance(body.get("history"), list) else []
         context = body.get("context") if isinstance(body.get("context"), dict) else {}
+        scope = str(context.get("scope") or "").strip()
+        subject_code = str(context.get("subject_code") or "").strip()
+        if scope == "subject" and not any(row.get("code") == subject_code for row in choices):
+            return jsonify(error="当前学科不存在。"), 400
         job_id = str(context.get("job_id") or "").strip()
         state = jobs.read(job_id) if job_id else {}
         if job_id and not state:
             return jsonify(error="当前报告任务不存在。"), 404
+        report_rows = reports()
         report_id = str(context.get("report_id") or "").strip()
-        selected_report = next((row for row in reports() if row["id"] == report_id), None) if report_id else None
+        selected_report = next((row for row in report_rows if row["id"] == report_id), None) if report_id else None
         if report_id and not selected_report:
             return jsonify(error="当前报告不存在。"), 404
+        if scope == "subject":
+            if selected_report and str(selected_report.get("code") or "") != subject_code:
+                return jsonify(error="当前报告不属于所选学科。"), 400
+            state_subject_code = str((state.get("subject") or {}).get("code") or "") if state else ""
+            if state_subject_code and state_subject_code != subject_code:
+                return jsonify(error="当前任务不属于所选学科。"), 400
         if selected_report and not state:
             state = {
                 "id": "",
@@ -475,6 +487,18 @@ def create_app() -> Flask:
                 "subject": {"code": selected_report.get("code", ""), "name": selected_report.get("name", "")},
                 "report": selected_report,
             }
+        scope_context = None
+        if scope in {"all_subjects", "subject"}:
+            runtime = read_json(PROJECT_DIR / "configs/runtime/agent_runtime_profile.json")
+            policy = read_json(PROJECT_DIR / runtime["word_pipeline"]["editorial_policy_path"])
+            scope_context = build_scope_context(
+                scope,
+                subject_code,
+                choices,
+                report_rows,
+                config["university"],
+                list(policy.get("bindings") or []),
+            )
         try:
             api_key_override = request_api_key()
         except ValueError as error:
@@ -487,6 +511,7 @@ def create_app() -> Flask:
             job_id,
             selected_report=selected_report,
             api_key_override=api_key_override,
+            scope_context=scope_context,
         )
         return jsonify(result)
 
