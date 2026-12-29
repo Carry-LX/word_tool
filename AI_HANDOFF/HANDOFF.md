@@ -1,5 +1,14 @@
 # word_tool 当前交接说明
 
+## 2026-12-29 已生成表格素材预览修复与线上复部署
+
+- 用户反馈“软科 peer 排名表（表格 · 已生成）”主体仍显示“图表绘制中”。根因是 `public_report_artifacts()` 只把 `report["charts"]` 中的图片映射为预览，部分已生成表格的 `artifacts/<artifact_id>/table.png` 因而出现 `status=generated` 但 `preview_url=null`；前端旧兜底又把无预览的已生成素材误显示成运行中。
+- 修复：`public_report_artifacts()` 对任意 `has_preview=true` 的素材生成 `/api/reports/<report_id>/artifacts/<artifact_id>/preview`；Flask 新增对应预览路由并校验 artifact 目录；前端仅在 `running` 时显示绘制中，已生成但无预览时给出准确说明。
+- 本地验证：历史报告“环境科学与工程”的 `table_04_mainland_rank_band_distribution` 预览路由返回 `200 image/png`；`node --check`、`py_compile`、`git diff --check` 通过。
+- GitHub：提交 `1fcbf2273f117487f6d5a5014c6287ef26e6fbab`（修复已生成表格素材的预览），已推送 `main` 与 `codex/mac-portability`。
+- 线上复部署：通过腾讯云 TAT 分块上传补丁包，服务端 SHA-256 `b068d02327c3e7dbe4406ee07a9bdad5e4db1a58a17272bfc89cf4bd6cd12803` 校验通过；在 `/opt/word-tool` 覆盖三个文件后后台执行 `docker compose build --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple app && docker compose up -d --force-recreate app`。
+- 公网验证：`http://111.229.177.64:8776/api/reports/f760a79fae55e71fc9` 已返回该表格的 `preview_url`，实际请求预览返回 `200 image/png`（约 51 KB）；`/assets/app.js?v=20261225-3` 已包含修复后的兜底文案；`/api/health` 连续返回 200。
+
 ## 2026-12-25 个人 Key、全量图表解析、布局优化与 GitHub 同步
 
 - 新增 `/settings` 个人 Key 页面和左侧“05 个人 Key”入口：支持保存、显示/隐藏、替换、清除个人 DeepSeek Key；Key 只保存在当前浏览器并向 AI 请求发送 `X-User-API-Key`，不写入服务器文件或 Git。
