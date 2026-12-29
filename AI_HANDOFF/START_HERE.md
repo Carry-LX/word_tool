@@ -1,5 +1,7 @@
 # word_tool：其他 AI 接手入口
 
+2026-12-29 的界面布局见 HANDOFF「工作台布局与窄屏复查」。前端入口为 `frontend/demo/index.html`，配套 `app.js`、`workspace.css` 和 `campus.svg` 需要同步发布。
+
 初始化日期：2026-10-19（Asia/Shanghai）。本目录可以直接用普通文本编辑器或其他 AI 读取，不依赖 Codex 登录、应用或 API。
 
 ## 阅读顺序

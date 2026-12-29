@@ -189,7 +189,7 @@ def main():
         page.wait_for_url("**/overview")
         page.wait_for_function("document.getElementById('report-count').textContent !== '—'")
         assert page.locator(".app-page:not([hidden])").get_attribute("data-page") == "overview"
-        assert page.locator(".nav-item").count() == 4
+        assert page.locator(".nav-item").count() == 5
         assert page.locator(".overview-stat").count() == 4
         assert page.locator(".workspace-header").count() == 0
         assert page.locator("#sidebar-collapse").is_visible()
@@ -203,8 +203,18 @@ def main():
         page.locator("#sidebar-expand").click()
         page.wait_for_function("!document.querySelector('.app-shell').classList.contains('left-collapsed')")
         assert page.locator("#left-sidebar").is_visible() and page.locator("#sidebar-expand").is_hidden()
+        assert page.locator("#overview-chat-form").is_visible()
+        assert page.locator("#ai-sidebar").is_hidden() and page.locator("#ai-sidebar-toggle").is_hidden()
+        assert not page.locator("#subject").is_visible()
+        page.wait_for_function("document.querySelectorAll('.word-library-item').length > 40")
+        page.screenshot(path=str(OUTPUT / "overview-desktop.png"), full_page=True)
+
+        page.locator(".nav-item[data-route='generate']").click()
+        page.wait_for_url("**/generate")
+        assert page.locator(".app-page[data-page='generate']").is_visible()
+        assert page.locator(".overview-page").is_hidden()
         assert page.locator("#ai-sidebar").is_visible()
-        assert "当前 Word" in page.locator("#ai-scope").inner_text()
+        assert page.locator("#ai-report-select").is_visible()
         assert page.locator("#ai-sidebar").bounding_box()["width"] >= 300
         ai_workspace_before = page.locator(".workspace-shell").bounding_box()["width"]
         page.locator("#ai-sidebar-collapse").click()
@@ -215,14 +225,6 @@ def main():
         page.locator("#ai-sidebar-toggle").click()
         page.wait_for_function("!document.querySelector('.app-shell').classList.contains('ai-collapsed')")
         assert page.locator("#ai-sidebar").is_visible()
-        assert not page.locator("#subject").is_visible()
-        page.wait_for_function("document.querySelectorAll('.word-library-item').length > 40")
-        page.screenshot(path=str(OUTPUT / "overview-desktop.png"), full_page=True)
-
-        page.locator(".nav-item[data-route='generate']").click()
-        page.wait_for_url("**/generate")
-        assert page.locator(".app-page[data-page='generate']").is_visible()
-        assert page.locator(".overview-page").is_hidden()
         page.wait_for_function("!document.getElementById('subject').disabled")
         assert page.locator(".node").count() == 6
         assert page.locator("#subject option").count() == len(bootstrap["subjects"])
@@ -391,6 +393,9 @@ def main():
 
         page.set_viewport_size({"width": 390, "height": 844})
         page.wait_for_function("document.getElementById('report-count').textContent !== '—'")
+        assert page.locator("#overview-chat-input").is_visible()
+        assert page.locator("#ai-sidebar-toggle").is_hidden()
+        page.locator(".nav-item[data-route='reports']").click()
         page.locator("#ai-sidebar").wait_for(state="hidden", timeout=3000)
         page.locator("#ai-sidebar-toggle").click()
         page.locator("#ai-sidebar").wait_for(state="visible")
@@ -399,7 +404,7 @@ def main():
         page.wait_for_url("**/charts")
         page.locator("#ai-sidebar").wait_for(state="hidden", timeout=3000)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        for route in ("overview", "generate", "charts", "reports"):
+        for route in ("overview", "generate", "charts", "reports", "settings"):
             page.locator(f".nav-item[data-route='{route}']").click()
             page.wait_for_function(f"document.querySelector('.app-page:not([hidden])').dataset.page === '{route}'")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"Mobile horizontal overflow on {route}"

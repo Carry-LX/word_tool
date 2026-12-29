@@ -4,87 +4,78 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="同济大学学科报告 Agent 工作台">
 <title>学科报告 Agent</title>
-<link rel="stylesheet" href="/assets/app.css?v=20261229-1"><link rel="stylesheet" href="/assets/preview.css?v=20261229-1"><link rel="stylesheet" href="/assets/stage-results.css?v=20261229-1"><link rel="stylesheet" href="/assets/artifact-editor.css?v=20261229-1"><link rel="stylesheet" href="/assets/workspace.css?v=20261229-1">
+<link rel="stylesheet" href="/assets/app.css?v=20261229-3"><link rel="stylesheet" href="/assets/preview.css?v=20261229-3"><link rel="stylesheet" href="/assets/stage-results.css?v=20261229-3"><link rel="stylesheet" href="/assets/artifact-editor.css?v=20261229-3"><link rel="stylesheet" href="/assets/workspace.css?v=20261229-3">
 </head>
 <body>
 <div class="app-shell">
   <aside id="left-sidebar" class="sidebar" aria-label="主导航">
     <div class="sidebar-top">
-      <a class="side-brand" href="/overview" data-route="overview" aria-label="学科报告 Agent 首页">
-        <span class="side-brand-mark" aria-hidden="true">研</span><span><strong>学科报告 Agent</strong><small>RESEARCH ORCHESTRATOR</small></span>
-      </a>
-      <button id="sidebar-collapse" class="sidebar-collapse" type="button" aria-controls="left-sidebar" aria-label="隐藏左侧导航" aria-expanded="true" title="隐藏左侧导航">«</button>
+      <a class="side-brand" href="/overview" data-route="overview" aria-label="学科报告 Agent 首页"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14M6 9l2 .3M6 12l2 .3M16 9.3l2-.3M16 12.3l2-.3"/></svg><strong>学科报告 Agent</strong></a>
+      <button id="sidebar-collapse" type="button" aria-controls="left-sidebar" aria-label="隐藏左侧导航" aria-expanded="true" title="隐藏左侧导航"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1ZM9 4v16"/></svg></button>
     </div>
-    <div class="side-section-label">工作空间</div>
     <nav class="side-nav" aria-label="功能导航">
-      <a class="nav-item" href="/overview" data-route="overview"><span class="nav-no">01</span><span class="nav-copy"><strong>总览</strong><small>状态、任务与快捷入口</small></span><span class="nav-arrow" aria-hidden="true">→</span></a>
-      <a class="nav-item" href="/generate" data-route="generate"><span class="nav-no">02</span><span class="nav-copy"><strong>任务运行</strong><small>选学科、执行六阶段并查看日志</small></span><span class="nav-arrow" aria-hidden="true">→</span></a>
-      <a class="nav-item" href="/charts" data-route="charts"><span class="nav-no">03</span><span class="nav-copy"><strong>图表解析</strong><small>逐图预览、数据看点与右侧追问</small></span><span class="nav-arrow" aria-hidden="true">→</span></a>
-      <a class="nav-item" href="/reports" data-route="reports"><span class="nav-no">04</span><span class="nav-copy"><strong>报告审阅</strong><small>查看、在线编辑并选中文字问 AI</small></span><span class="nav-arrow" aria-hidden="true">→</span></a>
-      <a class="nav-item" href="/settings" data-route="settings"><span class="nav-no">05</span><span class="nav-copy"><strong>个人 Key</strong><small>配置自己的 DeepSeek Key</small></span><span class="nav-arrow" aria-hidden="true">→</span></a>
-    </nav>
-    <div class="sidebar-agent">
-      <div class="agent-chip"><span class="live-dot"></span><div><strong>本机 Agent</strong><span id="sidebar-agent-status">待命</span></div></div>
-      <a class="sidebar-new" href="/generate" data-route="generate">＋ 新建报告任务</a>
-    </div>
-    <div class="sidebar-foot">同济大学 · 学科发展分析<br>本地研究工作台</div>
+      <a class="nav-item" href="/overview" data-route="overview"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg><span>总览</span></a>
+      <a class="nav-item" href="/generate" data-route="generate"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5h14M5 12h14M5 19h14M10 3v4M15 10v4M9 17v4"/></svg><span>任务运行</span></a>
+      <a class="nav-item" href="/charts" data-route="charts"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3v17h18M7 16v-5m5 5V5m5 11V8"/></svg><span>图表解析</span></a>
+      <a class="nav-item" href="/reports" data-route="reports"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 2h8l5 5v13q0 2-2 2H6q-2 0-2-2V4q0-2 2-2ZM13 2v6h6M8 12h7m-7 4h6"/></svg><span>报告审阅</span></a>
+      <a class="nav-item" href="/settings" data-route="settings"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 14a6 6 0 1 0-2-3l-7 7v3h4v-2h3v-3zM16 7h.1"/></svg><span>个人 Key</span></a>
+      </nav>
+    <div class="sidebar-agent"><span class="live-dot"></span><span id="sidebar-agent-status">待命</span></div>
+    <div class="sidebar-foot">同济大学 · 学科发展分析</div>
   </aside>
   <div class="workspace-shell">
-    <button id="sidebar-expand" class="sidebar-expand-button" type="button" aria-controls="left-sidebar" aria-label="展开左侧导航" aria-expanded="false" title="展开左侧导航">☰</button>
+    <button id="sidebar-expand" class="sidebar-expand-button" type="button" aria-controls="left-sidebar" aria-label="展开左侧导航" aria-expanded="false" title="展开左侧导航"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1ZM9 4v16"/></svg></button>
     <button id="ai-sidebar-toggle" class="ai-sidebar-toggle" type="button" aria-controls="ai-sidebar" aria-expanded="false">✦ AI 助手</button>
     <div id="notice" class="notice" role="alert" hidden></div>
     <main class="workspace-main">
       <section class="app-page overview-page" data-page="overview" aria-label="工作台总览">
-        <div class="overview-hero">
-          <div class="overview-hero-copy">
-            <p class="eyebrow" id="university">学科发展分析</p>
-            <h2>围绕一个学科目标，完成从数据到 Word 的整条链路</h2>
-            <p>Agent 负责组织和追踪分析流程；你可以在独立工作区里启动任务、逐图查看解析、审阅并修改最终报告。</p>
-            <div class="overview-actions"><label class="overview-subject-launch" for="overview-subject-picker"><span>选择学科，进入独立工作区</span><select id="overview-subject-picker" disabled><option value="">正在读取学科目录…</option></select></label><a class="primary" href="/generate" data-route="generate">新建报告任务 <span aria-hidden="true">↗</span></a><a class="secondary" href="/charts" data-route="charts">查看图表节点</a></div>
+        <div class="page-heading"><h1>工作台总览</h1><a class="primary" href="/generate" data-route="generate"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>新建报告</a></div>
+        <div class="campus">
+          <div class="campus-copy"><p id="university">学科发展分析</p><h2>进入学科工作区</h2>
+            <select id="overview-subject-picker" aria-label="选择学科，进入独立工作区" disabled><option value="">正在读取学科目录…</option></select>
           </div>
-          <div class="agent-pulse-card"><span class="section-no">CURRENT AGENT</span><div class="agent-state-line"><span class="live-dot"></span><strong id="overview-agent-state">待命</strong></div><p id="overview-agent-desc">选择学科后，Agent 将依次运行六个阶段。</p><div class="agent-mini-stats"><span>46 个学科目录</span><span>逐图表节点</span><span>Word 质量检查</span></div></div>
         </div>
         <div class="overview-stats">
-          <div class="overview-stat"><span>已检查报告</span><strong id="report-count">—</strong><small>可预览与下载</small></div>
-          <div class="overview-stat"><span>可生成学科</span><strong id="overview-subject-count">—</strong><small>来自当前目录</small></div>
-          <div class="overview-stat"><span>完整抽查池</span><strong id="overview-sample-count">—</strong><small>已通过页面检查</small></div>
-          <div class="overview-stat"><span>当前图表节点</span><strong id="overview-chart-count">—</strong><small>图表与表格独立呈现</small></div>
+          <div class="overview-stat"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 9l10-5 10 5-10 5L2 9ZM6 11v6q6 4 12 0v-6M22 9v7"/></svg><div><span>可选学科</span><strong id="overview-subject-count">—</strong></div></div>
+          <div class="overview-stat"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 2h8l5 5v13q0 2-2 2H6q-2 0-2-2V4q0-2 2-2ZM13 2v6h6M8 12h7m-7 4h6"/></svg><div><span>报告总数</span><strong id="report-count">—</strong></div></div>
+          <div class="overview-stat"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12a9 9 0 1 1-5-8m-7 7 4 4 9-10"/></svg><div><span>可抽查报告</span><strong id="overview-sample-count">—</strong></div></div>
+          <div class="overview-stat"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3v17h18M7 16v-5m5 5V5m5 11V8"/></svg><div><span>最近生成素材</span><strong id="overview-chart-count">—</strong></div></div>
         </div>
-        <div class="overview-grid">
-          <section class="overview-panel latest-panel"><div class="panel-head"><div><span class="section-no">LATEST RUN</span><h3>最近一次任务</h3></div><span id="overview-latest-badge" class="badge">—</span></div><h4 id="overview-latest-subject">—</h4><p id="overview-latest-meta" class="quiet">—</p><div class="latest-metrics"><div><strong id="overview-latest-pages">—</strong><span>报告页数</span></div><div><strong id="overview-latest-artifacts">—</strong><span>图表 / 表格节点</span></div></div><div class="panel-actions"><a class="secondary" href="/charts" data-route="charts">查看图表解析</a><a class="secondary" href="/reports" data-route="reports">进入报告审阅</a></div></section>
-          <section class="overview-panel modules-panel"><div class="panel-head"><div><span class="section-no">WORKSPACES</span><h3>工作模块</h3></div></div><a class="module-link" href="/generate" data-route="generate"><span class="module-no">01</span><span class="module-copy"><strong>任务运行</strong><small>选择学科，观察 Agent 六阶段执行与日志</small></span><span class="module-arrow">→</span></a><a class="module-link" href="/charts" data-route="charts"><span class="module-no">02</span><span class="module-copy"><strong>图表解析</strong><small>逐图查看真实数据、看点并在右侧追问</small></span><span class="module-arrow">→</span></a><a class="module-link" href="/reports" data-route="reports"><span class="module-no">03</span><span class="module-copy"><strong>报告审阅</strong><small>分页预览、在线修改并选中文字问 AI</small></span><span class="module-arrow">→</span></a></section>
-        </div>
+        <section class="recent" aria-label="最近任务">
+          <div class="recent-copy"><span>最近任务</span><strong id="overview-latest-subject">—</strong><span id="overview-latest-badge" class="badge">—</span></div>
+          <div class="recent-actions"><a class="secondary" href="/charts" data-latest="charts"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3v17h18M7 16v-5m5 5V5m5 11V8"/></svg>图表解析</a><a class="secondary" href="/reports" data-latest="reports"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 2h8l5 5v13q0 2-2 2H6q-2 0-2-2V4q0-2 2-2ZM13 2v6h6M8 12h7m-7 4h6"/></svg>审阅报告</a></div>
+        </section>
         <section class="overview-chat-panel" aria-labelledby="overview-chat-title">
-          <div class="overview-chat-head">
-            <div><span class="section-no">ALL-SUBJECT COPILOT</span><h3 id="overview-chat-title">所有学科 AI 对话</h3><p>把全部学科目录和已生成 Word 放在同一个上下文里，适合做覆盖情况、ESI 分布和跨学科概览问答。</p></div>
-            <span id="overview-chat-meta" class="overview-chat-meta">正在读取全学科目录…</span>
-          </div>
+          <div class="overview-chat-head"><h2 id="overview-chat-title"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3Q11 11 19 12Q11 13 10 21Q9 13 1 12Q9 11 10 3ZM19 1v6M16 4h6M19 17v4m-2-2h4"/></svg>全学科问答</h2><span id="overview-chat-meta"></span></div>
           <div class="central-chat overview-central-chat">
             <div id="overview-chat-messages" class="central-chat-messages" aria-live="polite"></div>
-            <div class="central-chat-suggestions-wrap"><span>可以这样问</span><div id="overview-chat-suggestions" class="central-chat-suggestions"></div></div>
-            <form id="overview-chat-form" class="central-chat-form"><label class="sr-only" for="overview-chat-input">向全学科 AI 助手提问</label><textarea id="overview-chat-input" rows="2" maxlength="4000" placeholder="问所有学科、报告覆盖或跨学科对比…"></textarea><div class="central-chat-form-foot"><span id="overview-chat-model-note" class="ai-model-note">正在检查模型配置…</span><button id="overview-chat-send" class="primary central-chat-send" type="submit">发送</button></div></form>
+            <div id="overview-chat-suggestions" class="central-chat-suggestions"></div>
+            <form id="overview-chat-form" class="central-chat-form">
+              <textarea id="overview-chat-input" aria-label="向全学科 AI 助手提问" rows="2" maxlength="4000" placeholder="询问学科排名、报告覆盖情况，或比较多个学科…"></textarea>
+              <div class="central-chat-form-foot"><span id="overview-chat-model-note" class="ai-model-note"></span><a class="ai-key-link" href="/settings" data-route="settings">个人 Key</a><button id="overview-chat-send" class="primary central-chat-send" type="submit">发送</button></div>
+            </form>
           </div>
         </section>
       </section>
       <section class="app-page generate-page" data-page="generate" aria-label="任务运行" hidden>
         <section id="workflow" class="workspace" aria-labelledby="flow-title">
-<aside class="setup"><span class="section-no">01 / 设置任务</span><h2>生成一份学科报告</h2><label for="subject">目标学科</label><select id="subject" disabled><option>正在读取学科列表…</option></select><div id="subject-details" class="subject-details"></div><div id="esi-note" class="esi-note" hidden>含 ESI 前千分之一发展趋势</div><button id="start" class="primary" disabled><span>开始生成报告</span><span aria-hidden="true">↗</span></button><p class="setup-note">将依次生成图表、组装 Word 并检查页面。完成后自动抽查 3 份完整报告。</p><div class="setup-bottom"><span>报告内容</span><p>国际排名 · 同类对标 · 论文分析<br>发展潜力与建议</p></div></aside>
-<div class="pipeline"><div class="section-header"><div><span class="section-no">02 / 分析流程</span><h2 id="flow-title">从数据到 Word 的六个步骤</h2></div><span id="job-badge" class="badge">等待开始</span></div><div class="pipeline-body"><div id="nodes" class="nodes" aria-label="报告生成进度"></div><aside class="stage-result" aria-labelledby="stage-result-title"><div class="stage-result-head"><span id="stage-result-label">节点结果</span><button id="follow-stage" class="follow-stage" aria-pressed="true">跟随运行 ●</button></div><div id="stage-result-content"><div class="stage-empty"><span aria-hidden="true">↗</span><h3 id="stage-result-title">当前步骤的结果会显示在这里</h3><p>查看匹配记录、分析图表和生成后的报告页面。</p></div></div></aside></div><div class="activity"><div class="activity-icon" id="activity-icon" aria-hidden="true">→</div><div class="activity-copy"><strong id="activity-title">准备开始</strong><p id="activity-message">选定学科后，点击左侧按钮运行。</p></div><time id="elapsed">00:00</time></div><details class="events"><summary>查看运行记录 <span id="event-count">0 条</span></summary><ol id="event-list"></ol><a id="log-link" hidden>下载完整运行日志</a></details></div>
+<aside class="setup"><h1>任务运行</h1><label for="subject">目标学科</label><select id="subject" disabled><option>正在读取学科列表…</option></select><div id="subject-details" class="subject-details"></div><div id="esi-note" class="esi-note" hidden>含 ESI 趋势</div><button id="start" class="primary" disabled><span>开始生成报告</span><span aria-hidden="true">↗</span></button></aside>
+<div class="pipeline"><div class="section-header"><div><h2 id="flow-title">生成进度</h2></div><span id="job-badge" class="badge">等待开始</span></div><div class="pipeline-body"><div id="nodes" class="nodes" aria-label="报告生成进度"></div><aside class="stage-result" aria-labelledby="stage-result-title"><div class="stage-result-head"><span id="stage-result-label">节点结果</span><button id="follow-stage" class="follow-stage" aria-pressed="true">跟随运行 ●</button></div><div id="stage-result-content"><div class="stage-empty"><span aria-hidden="true">↗</span><h3 id="stage-result-title">当前步骤的结果会显示在这里</h3><p>查看匹配记录、分析图表和生成后的报告页面。</p></div></div></aside></div><div class="activity"><div class="activity-icon" id="activity-icon" aria-hidden="true">→</div><div class="activity-copy"><strong id="activity-title">准备开始</strong><p id="activity-message">选定学科后，点击“开始生成报告”。</p></div><time id="elapsed">00:00</time></div><details class="events"><summary>查看运行记录 <span id="event-count">0 条</span></summary><ol id="event-list"></ol><a id="log-link" hidden>下载完整运行日志</a></details></div>
 </section>
       </section>
       <section class="app-page charts-page" data-page="charts" aria-label="图表解析" hidden>
         <div id="charts-empty" class="empty-panel" hidden><span class="empty-symbol">↗</span><h3>当前还没有图表节点</h3><p>先在“任务运行”里生成一份报告，图表会在这里逐个出现。</p><a class="primary" href="/generate" data-route="generate">新建报告任务</a></div>
         <section id="artifact-explorer" class="artifact-explorer" aria-labelledby="artifact-explorer-title" hidden>
-  <div class="review-heading"><div><span class="section-no">03 / 图表逐项解析</span><h2 id="artifact-explorer-title">每一张图表，独立呈现</h2></div><span class="quiet" id="artifact-progress"></span></div>
-  <div class="artifact-picker"><label for="artifact-select">选择图表或表格</label><div class="artifact-picker-controls"><button id="artifact-prev" class="icon-button" type="button" aria-label="上一个图表">←</button><select id="artifact-select" aria-label="选择图表或表格"></select><button id="artifact-next" class="icon-button" type="button" aria-label="下一个图表">→</button></div><span id="artifact-picker-meta" class="quiet"></span></div>
+  <div class="review-heading"><div><h1 id="artifact-explorer-title">图表解析</h1></div><span class="quiet" id="artifact-progress"></span></div>
+  <div class="artifact-picker"><label for="artifact-select">选择素材</label><div class="artifact-picker-controls"><button id="artifact-prev" class="icon-button" type="button" aria-label="上一个图表">←</button><select id="artifact-select" aria-label="选择图表或表格"></select><button id="artifact-next" class="icon-button" type="button" aria-label="下一个图表">→</button></div><span id="artifact-picker-meta" class="quiet"></span></div>
   <div class="artifact-layout">
     <article class="artifact-detail" id="artifact-detail" aria-live="polite">
       <div class="artifact-detail-head"><div><span class="label" id="artifact-detail-type">图表</span><h3 id="artifact-detail-title">选择一项图表</h3></div><span class="artifact-node-index" id="artifact-detail-index"></span></div>
       <figure class="artifact-figure" id="artifact-figure"><img id="artifact-image" alt="图表预览"><div class="artifact-image-placeholder" id="artifact-image-placeholder">该素材尚未生成预览</div></figure>
       <div class="artifact-detail-grid">
         <section class="artifact-card artifact-overview"><h4>图表看点</h4><p id="artifact-summary"></p><ul id="artifact-highlights" class="artifact-highlights"></ul></section>
-        <section class="artifact-card artifact-data"><h4>真实数据预览 <span id="artifact-data-count" class="quiet"></span></h4><div class="artifact-table-wrap"><table id="artifact-data-table" class="artifact-data-table"></table></div></section>
-        <section class="artifact-card artifact-ai"><div class="artifact-ai-head"><div><h4>AI 解读</h4><span class="quiet" id="artifact-ai-status">尚未生成</span></div><div class="artifact-ai-actions"><button id="artifact-ask-ai" class="secondary" type="button">在右侧提问</button><button id="artifact-analyze" class="secondary" type="button">AI 解析这张图</button></div></div><div id="artifact-ai-content" class="artifact-ai-content"><p class="quiet">可以点击“在右侧提问”围绕这张图继续问答，或点击“AI 解析这张图”生成结构化解读。</p></div></section>
+        <section class="artifact-card artifact-data"><h4>数据预览 <span id="artifact-data-count" class="quiet"></span></h4><div class="artifact-table-wrap"><table id="artifact-data-table" class="artifact-data-table"></table></div></section>
+        <section class="artifact-card artifact-ai"><div class="artifact-ai-head"><div><h4>AI 解读</h4><span class="quiet" id="artifact-ai-status">尚未生成</span></div><div class="artifact-ai-actions"><button id="artifact-ask-ai" class="secondary" type="button">提问</button><button id="artifact-analyze" class="secondary" type="button">AI 解析这张图</button></div></div><div id="artifact-ai-content" class="artifact-ai-content"><p class="quiet">可以点击“提问”围绕这张图继续问答，或点击“AI 解析这张图”生成结构化解读。</p></div></section>
       </div>
     </article>
   </div>
@@ -93,18 +84,18 @@
       <section class="app-page reports-page" data-page="reports" aria-label="报告审阅" hidden>
         <section id="review" class="review-section word-workspace" aria-labelledby="review-title">
           <div class="review-heading word-workspace-head">
-            <div><span class="section-no">04 / WORD OBJECTS</span><h2 id="review-title">选择一个 Word 对象，继续编辑、预览和 AI 分析</h2><p id="review-hint" class="quiet">已生成和历史的 Word 都在左侧；选中后，所有操作围绕同一个对象进行。</p></div>
-            <div class="word-head-actions"><button id="sample" class="small-button" type="button" disabled>随机选一份 ↻</button><button id="regenerate-report" class="secondary" type="button">重新生成当前学科 ↗</button></div>
+            <h1 id="review-title">报告审阅</h1>
+            <div class="word-head-actions"><button id="sample" class="small-button" type="button" disabled>随机选一份</button><button id="regenerate-report" class="secondary" type="button">重新生成报告</button></div>
           </div>
           <div class="word-workspace-grid">
             <aside class="word-library" aria-label="Word 对象列表">
-              <div class="word-library-head"><div><span class="section-no">WORD LIBRARY</span><h3>全部 Word</h3></div><span id="word-library-count" class="quiet">正在读取…</span></div>
+              <div class="word-library-head"><div><h3>报告库</h3></div><span id="word-library-count" class="quiet">正在读取…</span></div>
               <label class="word-search"><span class="sr-only">搜索 Word</span><input id="word-search" type="search" placeholder="搜索学科名称或学科代码"></label>
               <div id="word-library-list" class="word-library-list"><p class="quiet">正在读取 Word 列表…</p></div>
             </aside>
             <section class="current-report word-active-panel" aria-label="当前选中的 Word">
               <div class="report-head"><span id="current-label" class="label">请选择 Word</span><span id="current-pages" class="quiet"></span></div>
-              <div class="current-body"><button class="page-cover" id="current-cover" disabled aria-label="打开报告预览"><div class="empty-page">选择 Word 后显示封面</div></button><div class="report-copy"><span id="current-code" class="quiet">—</span><h3 id="current-name">请选择 Word</h3><p id="current-meta" class="meta">从左侧选择已有 Word，或生成一份新报告。</p><div id="current-tags" class="tags"></div><div class="report-actions word-active-actions"><button id="preview" class="secondary" disabled>打开页面预览 <span aria-hidden="true">↗</span></button><button id="edit-docx" class="secondary" disabled>在线编辑 Word</button><a id="download" class="text-link" hidden>下载 Word ↓</a><button id="ask-ai-word" class="secondary" disabled>用 AI 分析这个 Word</button><button id="delete-report" class="text-link danger" disabled>删除 Word</button></div><p id="current-status" class="quiet">选中 Word 后可直接在线编辑、删除或交给右侧 AI 助手分析。</p></div></div>
+              <div class="current-body"><button class="page-cover" id="current-cover" disabled aria-label="打开报告预览"><div class="empty-page">选择 Word 后显示封面</div></button><div class="report-copy"><span id="current-code" class="quiet">—</span><h3 id="current-name">请选择 Word</h3><p id="current-meta" class="meta">从左侧选择已有 Word，或生成一份新报告。</p><div id="current-tags" class="tags"></div><div class="report-actions word-active-actions"><button id="preview" class="secondary" disabled>预览报告</button><button id="edit-docx" class="primary" disabled>在线编辑 Word</button><a id="download" class="text-link" hidden>下载 Word</a><button id="ask-ai-word" class="secondary" disabled>AI 分析</button><button id="delete-report" class="text-link danger" disabled>删除报告</button></div><p id="current-status" class="quiet">选中 Word 后可直接在线编辑、删除或交给右侧 AI 助手分析。</p></div></div>
             </section>
           </div>
         </section>
@@ -120,41 +111,49 @@
       </section>
       <section class="app-page subject-page" data-page="subject" aria-label="学科独立工作区" hidden>
         <header class="subject-topbar">
-          <button id="subject-back" class="subject-back" type="button" aria-label="返回总览">← 总览</button>
-          <div class="subject-heading"><span id="subject-kicker" class="section-no">SUBJECT WORKSPACE</span><h2 id="subject-title">学科工作区</h2><p id="subject-subtitle">正在读取学科配置…</p></div>
-          <label class="subject-switch" for="subject-switch-select"><span>切换学科</span><select id="subject-switch-select" aria-label="切换学科工作区"></select></label>
+          <button id="subject-back" class="secondary" type="button" aria-label="返回总览"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>总览</button>
+          <h1 id="subject-title">学科工作区</h1>
+          <select id="subject-switch-select" aria-label="切换学科工作区"></select>
+          <button id="subject-tools" class="secondary" type="button" aria-controls="subject-panel" aria-expanded="false">资料与推荐问题</button>
         </header>
         <div class="subject-workspace">
-          <section class="subject-chat-pane" aria-labelledby="subject-chat-title">
-            <header class="subject-chat-head"><div><span class="section-no">ISOLATED SUBJECT COPILOT</span><h3 id="subject-chat-title">和这个学科对话</h3><p id="subject-chat-scope" class="quiet">当前对话只针对所选学科。</p></div><span id="subject-chat-badge" class="badge">独立上下文</span></header>
+          <section class="subject-chat-pane" aria-label="学科对话">
+            <div class="subject-chat-head"><h2><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3Q11 11 19 12Q11 13 10 21Q9 13 1 12Q9 11 10 3ZM19 1v6M16 4h6M19 17v4m-2-2h4"/></svg>学科问答</h2><span id="subject-chat-scope"></span></div>
             <div id="subject-chat-messages" class="central-chat-messages" aria-live="polite"></div>
-            <form id="subject-chat-form" class="central-chat-form"><label class="sr-only" for="subject-chat-input">向当前学科助手提问</label><textarea id="subject-chat-input" rows="2" maxlength="4000" placeholder="向当前学科助手提问…"></textarea><div class="central-chat-form-foot"><span id="subject-chat-model-note" class="ai-model-note">正在检查模型配置…</span><button id="subject-chat-send" class="primary central-chat-send" type="submit">发送</button></div></form>
+            <form id="subject-chat-form" class="central-chat-form">
+              <textarea id="subject-chat-input" aria-label="向当前学科助手提问" rows="2" maxlength="4000" placeholder="向当前学科助手提问…"></textarea>
+              <div class="central-chat-form-foot"><span id="subject-chat-model-note" class="ai-model-note"></span><a class="ai-key-link" href="/settings" data-route="settings">个人 Key</a><button id="subject-chat-send" class="primary central-chat-send" type="submit">发送</button></div>
+            </form>
           </section>
-          <aside class="subject-side-panel" aria-label="当前学科配置与推荐问题">
-            <section class="subject-panel-card"><span class="section-no">SUBJECT PROFILE</span><h3>学科配置</h3><dl class="subject-info-grid"><div><dt>学科名称</dt><dd id="subject-info-name">—</dd></div><div><dt>学科代码</dt><dd id="subject-info-code">—</dd></div><div><dt>所属学院</dt><dd id="subject-info-college">—</dd></div><div><dt>ESI 趋势</dt><dd id="subject-info-esi">—</dd></div></dl></section>
-            <section class="subject-panel-card"><span class="section-no">WORKSPACE OBJECT</span><h3>学科报告</h3><div class="subject-report-card"><strong id="subject-report-title">暂无 Word</strong><p id="subject-report-meta" class="quiet">正在读取该学科的报告…</p></div><div class="subject-panel-actions"><button id="subject-word-open" class="secondary" type="button" disabled>打开 Word</button><button id="subject-charts-open" class="secondary" type="button" disabled>图表解析</button><button id="subject-generate-open" class="primary subject-generate-button" type="button">生成 / 重新生成 <span aria-hidden="true">↗</span></button></div></section>
-            <section class="subject-panel-card subject-questions-card"><span class="section-no">ASK ABOUT THIS SUBJECT</span><h4>可以这样问</h4><p class="quiet">点击推荐问题会直接发送到左侧中央对话框。</p><div id="subject-suggestions" class="subject-suggestions"></div></section>
+          <aside class="subject-side-panel" id="subject-panel" aria-label="当前学科配置与推荐问题">
+            <section><h3><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 9l10-5 10 5-10 5L2 9ZM6 11v6q6 4 12 0v-6M22 9v7"/></svg>学科信息</h3>
+              <dl class="subject-info-grid"><dt>学科代码</dt><dd id="subject-info-code"></dd><dt>所属学院</dt><dd id="subject-info-college"></dd><dt>ESI 趋势</dt><dd id="subject-info-esi"></dd></dl>
+            </section>
+            <section><h3><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 2h8l5 5v13q0 2-2 2H6q-2 0-2-2V4q0-2 2-2ZM13 2v6h6M8 12h7m-7 4h6"/></svg>学科报告<span id="subject-chat-badge"></span></h3>
+              <strong id="subject-report-title">暂无 Word</strong><p id="subject-report-meta"></p>
+              <div class="subject-panel-actions"><button id="subject-word-open" class="secondary" type="button" disabled>打开 Word</button><button id="subject-charts-open" class="secondary" type="button" disabled>图表解析</button><button id="subject-generate-open" class="primary" type="button">生成报告</button></div>
+            </section>
+            <section><h3><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21H3l1.8-4A9 9 0 1 1 12 21ZM9 9a3 3 0 1 1 4 3l-1 1m0 3h.1"/></svg>推荐问题</h3><div id="subject-suggestions" class="subject-suggestions"></div></section>
           </aside>
         </div>
       </section>
       <section class="app-page settings-page" data-page="settings" aria-label="个人 Key" hidden>
         <section class="settings-card">
-          <div class="settings-head"><div><span class="section-no">05 / PERSONAL KEY</span><h2>个人模型 Key</h2><p>配置自己的 DeepSeek Key 后，AI 问答、图表解析和报告生成会优先使用个人 Key；共享试用 Key 的额度提示会自动收起。</p></div><span id="personal-key-state" class="badge">读取中</span></div>
+          <div class="settings-head"><div><h1>个人 Key</h1><p>AI 问答、图表解析和报告生成会优先使用你的 DeepSeek Key。</p></div><span id="personal-key-state" class="badge">读取中</span></div>
           <form id="personal-key-form" class="settings-form">
             <label for="personal-key-input">DeepSeek API Key</label>
             <div class="key-input-row"><input id="personal-key-input" type="password" autocomplete="off" spellcheck="false" placeholder="sk-..."><button id="toggle-personal-key" class="secondary" type="button">显示</button></div>
-            <p class="settings-hint">Key 只保存在当前浏览器中，并随 AI 请求发送给本服务临时调用，不写入服务器文件或数据库。公共电脑使用后请点击“清除个人 Key”。</p>
-            <div class="settings-actions"><button class="primary" type="submit">保存并启用个人 Key</button><button id="clear-personal-key" class="secondary" type="button">清除个人 Key</button></div>
+            <p class="settings-hint">Key 保存在此浏览器中，调用模型时会发送给服务器。在公共电脑上使用后，请清除个人 Key。</p>
+            <div class="settings-actions"><button class="primary" type="submit">保存并启用</button><button id="clear-personal-key" class="secondary" type="button">清除个人 Key</button></div>
             <p id="personal-key-message" class="quiet" role="status"></p>
           </form>
         </section>
       </section>
     </main>
-    <footer class="workspace-footer"><span>学科报告 Agent · 本地研究工作台</span><span>ESI 模块沿用已确认的 6 个学科对应关系</span></footer>
   </div>
   <aside id="ai-sidebar" class="ai-sidebar" aria-label="AI 助手">
-    <header class="ai-side-header"><div class="ai-side-title"><span class="section-no">REPORT COPILOT</span><h2>AI 助手</h2></div><button id="ai-sidebar-collapse" class="icon-button ai-sidebar-collapse" type="button" aria-controls="ai-sidebar" aria-label="隐藏 AI 助手" title="隐藏 AI 助手">»</button><button id="ai-sidebar-close" class="icon-button ai-sidebar-close" type="button" aria-label="关闭 AI 助手">×</button><p id="ai-scope" class="ai-scope">当前报告：正在读取…</p></header>
-    <section class="ai-report-object" aria-label="当前 Word 对象"><div class="ai-report-object-head"><span>当前 WORD 对象</span><button id="ai-edit-word" class="ai-link-button" type="button" disabled>编辑</button></div><select id="ai-report-select" aria-label="选择 Word 对象" disabled><option value="">正在读取 Word 列表…</option></select><p id="ai-report-object-meta" class="quiet">选择后，预览、编辑和 AI 问答都会针对同一个 Word。</p></section>
+    <header class="ai-side-header"><div class="ai-side-title"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3Q11 11 19 12Q11 13 10 21Q9 13 1 12Q9 11 10 3ZM19 1v6M16 4h6M19 17v4m-2-2h4"/></svg><h2>AI 助手</h2></div><button id="ai-sidebar-collapse" class="icon-button ai-sidebar-collapse" type="button" aria-controls="ai-sidebar" aria-label="隐藏 AI 助手" title="隐藏 AI 助手"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1ZM9 4v16"/></svg></button><button id="ai-sidebar-close" class="icon-button ai-sidebar-close" type="button" aria-label="关闭 AI 助手">×</button><p id="ai-scope" class="ai-scope">当前报告：正在读取…</p></header>
+    <section class="ai-report-object" aria-label="当前 Word 对象"><div class="ai-report-object-head"><span>当前报告</span><button id="ai-edit-word" class="ai-link-button" type="button" disabled>编辑</button></div><select id="ai-report-select" aria-label="选择 Word 对象" disabled><option value="">正在读取 Word 列表…</option></select><p id="ai-report-object-meta" class="quiet">选择后，预览、编辑和 AI 问答都会针对同一个 Word。</p></section>
     <section class="ai-context" aria-labelledby="ai-context-title"><div class="ai-context-head"><span id="ai-context-title">当前引用</span><div class="ai-context-actions"><button id="ai-grab-chart" class="ai-link-button" type="button">选图表</button><button id="ai-word-open" class="ai-link-button" type="button">打开 Word</button><span id="ai-word-sync-status" class="ai-auto-sync" hidden>● 选区自动同步中</span></div></div><div id="ai-context-chips" class="ai-context-chips"></div></section>
     <div id="ai-key-notice" class="ai-key-notice" role="note" hidden><span id="ai-key-notice-text" class="ai-key-notice-text"></span><button id="ai-key-notice-close" class="ai-key-notice-close" type="button" aria-label="关闭额度提示" title="关闭提示">×</button></div>
     <div id="ai-messages" class="ai-messages" aria-live="polite"></div>
@@ -163,6 +162,6 @@
   </aside>
   <div id="ai-sidebar-backdrop" class="ai-sidebar-backdrop" hidden></div>
 </div>
-<dialog id="viewer" aria-labelledby="viewer-title"><div class="viewer-top"><div><span id="viewer-origin" class="label"></span><h2 id="viewer-title">报告预览</h2></div><div class="viewer-top-actions"><a id="viewer-download" class="secondary">下载 Word ↓</a><button id="close-viewer" class="icon-button" aria-label="关闭报告预览">×</button></div></div><div class="viewer-controls"><div class="tabs" role="tablist" aria-label="预览类型"><button id="pages-tab" role="tab" aria-selected="true">Word 页面</button><button id="charts-tab" role="tab" aria-selected="false">分析图表</button></div><div class="pager"><button id="previous" class="icon-button" aria-label="上一页">←</button><label for="page-number" class="sr-only">页码</label><input id="page-number" type="number" min="1" value="1"><span id="page-total">/ —</span><button id="next" class="icon-button" aria-label="下一页">→</button><button id="last-page" class="small-button">末页建议</button><button id="fit-page" class="small-button">放大阅读</button></div></div><div class="viewer-body"><aside id="thumbnails" class="thumbnails" aria-label="页面缩略图"></aside><div id="image-stage" class="image-stage fit-page"><img id="page-image" alt="报告页面"><p id="image-state" role="status"></p></div></div></dialog>
-<script src="/assets/app.js?v=20261229-1" defer></script>
+<dialog id="viewer" aria-labelledby="viewer-title"><div class="viewer-top"><div><span id="viewer-origin" class="label"></span><h2 id="viewer-title">报告预览</h2></div><div class="viewer-top-actions"><a id="viewer-download" class="secondary">下载 Word</a><button id="close-viewer" class="icon-button" aria-label="关闭报告预览">×</button></div></div><div class="viewer-controls"><div class="tabs" role="tablist" aria-label="预览类型"><button id="pages-tab" role="tab" aria-selected="true">Word 页面</button><button id="charts-tab" role="tab" aria-selected="false">分析图表</button></div><div class="pager"><button id="previous" class="icon-button" aria-label="上一页">←</button><label for="page-number" class="sr-only">页码</label><input id="page-number" type="number" min="1" value="1"><span id="page-total">/ —</span><button id="next" class="icon-button" aria-label="下一页">→</button><button id="last-page" class="small-button">末页建议</button><button id="fit-page" class="small-button">放大阅读</button></div></div><div class="viewer-body"><aside id="thumbnails" class="thumbnails" aria-label="页面缩略图"></aside><div id="image-stage" class="image-stage fit-page"><img id="page-image" alt="报告页面"><p id="image-state" role="status"></p></div></div></dialog>
+<script src="/assets/app.js?v=20261229-3" defer></script>
 </body></html>
