@@ -597,7 +597,10 @@ function renderArtifactDetail() {
     image.src = item.preview_url; image.alt = `${item.label || item.id}预览`; image.hidden = false; placeholder.hidden = true;
   } else {
     image.removeAttribute('src'); image.hidden = true; placeholder.hidden = false;
-    placeholder.textContent = item.status === 'skipped' ? (item.message || '该图表数据条件不满足，已跳过') : item.status === 'error' ? (item.message || '图表生成失败') : '图表绘制中，请稍候…';
+    placeholder.textContent = item.status === 'skipped' ? (item.message || '该图表数据条件不满足，已跳过')
+      : item.status === 'error' ? (item.message || '图表生成失败')
+      : item.status === 'generated' ? (item.message || '该素材已生成，但暂无图片预览；可在右侧通过 AI 继续分析。')
+      : item.status === 'running' ? '图表绘制中，请稍候…' : '该素材尚未生成。';
   }
   $('artifact-summary').textContent = item.summary || '该素材尚未生成数据摘要。';
   $('artifact-highlights').replaceChildren(...(item.highlights || []).map(text => element('li', '', text)));

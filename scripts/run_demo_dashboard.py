@@ -22,7 +22,7 @@ from pathlib import Path
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
-from demo_artifacts import analyze_artifact, artifact_preview_path, public_artifacts, public_report_artifacts
+from demo_artifacts import analyze_artifact, artifact_preview_path, inspect_artifact, public_artifacts, public_report_artifacts
 from demo_catalog import catalog, public_report, report_record, sample_reports, subjects
 from demo_document_editor import apply_document_edits, document_payload
 from demo_runtime import PROJECT_DIR, configuration, job_root, now, read_json, write_json
@@ -501,6 +501,28 @@ def create_app() -> Flask:
                        charts=[f"/api/files/{identifier}/chart/{index}" for index in range(len(row["charts"]))],
                        artifacts=public_report_artifacts(identifier, row),
                        docx_url=f"/api/files/{identifier}/docx/0", pdf_url=f"/api/files/{identifier}/pdf/0" if row["pdf"] else None)
+
+    @app.get("/api/reports/<identifier>/artifacts/<artifact_id>/preview")
+    def report_artifact_preview(identifier, artifact_id):
+        row = find_report(identifier)
+        run_value = str(row.get("run_dir") or "").strip()
+        if not run_value or not re.fullmatch(r"[A-Za-z0-9_.-]+", str(artifact_id or "")):
+            abort(404)
+        run_dir = Path(run_value).resolve()
+        artifact_dir = (run_dir / "artifacts" / artifact_id).resolve()
+        try:
+            artifact_dir.relative_to(run_dir)
+        except ValueError:
+            abort(404)
+        if not artifact_dir.is_dir():
+            abort(404)
+        info = inspect_artifact(artifact_dir)
+        if not info.get("has_preview") or not info.get("preview_file"):
+            abort(404)
+        path = Path(str(info["preview_file"])).resolve()
+        if not path.is_relative_to(run_dir) or not path.is_file():
+            abort(404)
+        return send_file(path)
 
     @app.post("/api/reports/<identifier>/workspace")
     def open_report_workspace(identifier):

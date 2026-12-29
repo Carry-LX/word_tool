@@ -425,11 +425,7 @@ def public_report_artifacts(report_id: str, report: dict[str, Any]) -> list[dict
         label = item.get("label") or readiness.get(artifact_id, {}).get("label") or artifact_id
         if label in {"图表与分析素材", "分析素材"} and artifact_id.endswith("_candidate"):
             label = "US News 权重图（候选）"
-        preview_url = None
-        if info.get("has_preview") and info.get("preview_file"):
-            idx = chart_index.get(Path(str(info["preview_file"])).resolve())
-            if idx is not None:
-                preview_url = f"/api/files/{report_id}/chart/{idx}"
+        preview_url = f"/api/reports/{report_id}/artifacts/{artifact_id}/preview" if info.get("has_preview") else None
         status = item.get("status") or ("generated" if preview_url else "skipped")
         ai_payload = read_json(artifact_dir / "ai_analysis.json", default={}) if artifact_dir.is_dir() else {}
         output.append({
