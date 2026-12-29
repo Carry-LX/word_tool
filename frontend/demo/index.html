@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="同济大学学科报告 Agent 工作台">
 <title>学科报告 Agent</title>
-<link rel="stylesheet" href="/assets/app.css?v=20261229-4"><link rel="stylesheet" href="/assets/preview.css?v=20261229-4"><link rel="stylesheet" href="/assets/stage-results.css?v=20261229-4"><link rel="stylesheet" href="/assets/artifact-editor.css?v=20261229-4"><link rel="stylesheet" href="/assets/workspace.css?v=20261229-4">
+<link rel="stylesheet" href="/assets/app.css?v=20261229-5"><link rel="stylesheet" href="/assets/preview.css?v=20261229-5"><link rel="stylesheet" href="/assets/stage-results.css?v=20261229-5"><link rel="stylesheet" href="/assets/artifact-editor.css?v=20261229-5"><link rel="stylesheet" href="/assets/workspace.css?v=20261229-5">
 </head>
 <body>
 <div class="app-shell">
@@ -166,5 +166,14 @@
   <div id="ai-sidebar-backdrop" class="ai-sidebar-backdrop" hidden></div>
 </div>
 <dialog id="viewer" aria-labelledby="viewer-title"><div class="viewer-top"><div><span id="viewer-origin" class="label"></span><h2 id="viewer-title">报告预览</h2></div><div class="viewer-top-actions"><a id="viewer-download" class="secondary">下载 Word</a><button id="close-viewer" class="icon-button" aria-label="关闭报告预览">×</button></div></div><div class="viewer-controls"><div class="tabs" role="tablist" aria-label="预览类型"><button id="pages-tab" role="tab" aria-selected="true">Word 页面</button><button id="charts-tab" role="tab" aria-selected="false">分析图表</button></div><div class="pager"><button id="previous" class="icon-button" aria-label="上一页">←</button><label for="page-number" class="sr-only">页码</label><input id="page-number" type="number" min="1" value="1"><span id="page-total">/ —</span><button id="next" class="icon-button" aria-label="下一页">→</button><button id="last-page" class="small-button">末页建议</button><button id="fit-page" class="small-button">放大阅读</button></div></div><div class="viewer-body"><aside id="thumbnails" class="thumbnails" aria-label="页面缩略图"></aside><div id="image-stage" class="image-stage fit-page"><img id="page-image" alt="报告页面"><p id="image-state" role="status"></p></div></div></dialog>
-<script src="/assets/app.js?v=20261229-4" defer></script>
+<dialog id="sessions" aria-labelledby="session-title" aria-describedby="session-info">
+  <header><div><h2 id="session-title">会话管理</h2><p id="session-scope"></p></div>
+    <button type="button" id="session-new" class="primary">＋ 新建会话</button>
+    <button type="button" id="session-close" aria-label="关闭会话管理">×</button>
+  </header>
+  <div id="session-list"></div>
+  <footer id="session-info"></footer>
+</dialog>
+<script src="/assets/chat-sessions.js?v=20261229-5" defer></script>
+<script src="/assets/app.js?v=20261229-5" defer></script>
 </body></html>

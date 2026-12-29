@@ -5,8 +5,6 @@ const AI_SIDEBAR_KEY = 'word-tool-ai-sidebar-collapsed';
 const SELECTED_REPORT_KEY = 'word-tool-selected-report';
 const PERSONAL_KEY_STORAGE = 'word-tool-personal-api-key';
 const AI_NOTICE_DISMISS_KEY = 'word-tool-ai-notice-dismissed';
-const OVERVIEW_CHAT_STORAGE = 'word-tool-overview-chat-v1';
-const SUBJECT_CHAT_STORAGE_PREFIX = 'word-tool-subject-chat-v1:';
 const PAGE_META = {
   overview: {kicker: 'AGENT 工作台', title: '总览', description: '查看 Agent 状态、最近任务和各工作模块的入口。'},
   generate: {kicker: 'AGENT / RUN', title: '任务运行', description: '选择学科，启动任务并观察六个阶段的执行过程。'},
@@ -26,8 +24,6 @@ function savedReport(rows, code) {
   try { const id = localStorage.getItem(selectionKey(code)); return rows.find(row => row.id === id); }
   catch (error) { return null; }
 }
-const subjectChatCache = new Map();
-let overviewChat = loadConversationFromStorage(OVERVIEW_CHAT_STORAGE);
 let bootstrap, job = null, timer = null, current = null, reportLibrary = [], selectedReportId = null, activeWorkspaceId = null, viewed = null, viewMode = 'pages', pageIndex = 0;
 let reportLibraryLoaded = false;
 let generation = 0;
@@ -35,7 +31,7 @@ let followStage = true, selectedStage = null, resultKey = '', resultImageId = nu
 let artifacts = [], selectedArtifactId = null, artifactListKey = '', lastArtifactCount = 0, artifactAiLoading = null;
 let editorDoc = null, editorOriginal = new Map(), editorDirty = false, editorPages = [], editorPageIndex = 0, editorFinalizeToken = 0;
 let officeEditor = null, officeSessionId = null, officePollToken = 0, officeScriptPromise = null;
-let aiMessages = [], aiPending = false, fallbackWordSelection = '', officePluginReady = false;
+let fallbackWordSelection = '', officePluginReady = false;
 let aiContext = {chartId: null, chartLabel: '', wordKind: '', wordText: '', wordSource: '', wordAssetId: '', wordImageUrl: '', wordWidth: 0, wordHeight: 0, wordMatchedArtifactId: '', wordMatchedLabel: ''};
 let lastOfficeSelectionKey = '', pendingOfficeSelectionKey = '', officeImageCache = new Map();
 let lastAiStatus = {};
@@ -69,29 +65,138 @@ function element(tag, className, text) { const node = document.createElement(tag
 const OVERVIEW_CHAT_SUGGESTIONS = [
   '哪些学科已有报告？', '哪些学科包含 ESI 趋势？', '比较各学科的图表数量',
 ];
-function loadConversationFromStorage(key) {
-  const empty = {messages: [], pending: false};
-  try {
-    const raw = JSON.parse(localStorage.getItem(key) || 'null');
-    const rows = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.messages) ? raw.messages : []);
-    const messages = rows.filter(item => item && ['user', 'assistant'].includes(item.role)
-      && ['ready', 'unavailable', 'error'].includes(item.status || 'ready') && String(item.content || '').trim())
-      .map(item => ({role: item.role, content: String(item.content).slice(0, 12000), status: item.status || 'ready',
-        meta: typeof item.meta === 'string' ? item.meta : '', warnings: Array.isArray(item.warnings) ? item.warnings.filter(value => typeof value === 'string').slice(0, 20) : []}))
-      .slice(-30);
-    return {messages, pending: false};
-  } catch (error) { return empty; }
+let sessionStorageError = false;
+function storageWarning() {
+  sessionStorageError = true;
+  notice('浏览器存储不可用或空间不足，部分会话可能无法保存。');
 }
-function saveConversationToStorage(key, conversation) {
-  try {
-    localStorage.setItem(key, JSON.stringify({messages: conversation.messages.filter(item => item.status !== 'pending').slice(-30), updated_at: new Date().toISOString()}));
-  } catch (error) { /* storage may be unavailable */ }
+let chatStorage;
+try { chatStorage = window.localStorage; } catch { storageWarning(); }
+const sessions = new ChatSessions(chatStorage, storageWarning);
+function chatScope(kind) {
+  if (kind === 'overview') return 'overview';
+  if (kind === 'subject') return `subject:${activeSubjectCode}`;
+  return current?.id ? `word:${current.id}` : `assistant:${activeSubjectCode || 'global'}`;
+}
+function chatInput(kind) { return $(kind === 'ai' ? 'ai-input' : `${kind}-chat-input`); }
+function activeThread(kind) { return sessions.current(chatScope(kind)); }
+function syncChatInput(kind, thread) {
+  const input = chatInput(kind);
+  if (input.dataset.thread === thread.id) return;
+  input.dataset.thread = thread.id;
+  input.value = thread.draft || '';
+  if (kind === 'ai') updateAiInputHeight(); else updateCentralChatInputHeight(input);
+}
+function redrawChat(kind) {
+  if (!bootstrap) return;
+  if (kind === 'overview') renderOverviewChat();
+  if (kind === 'subject' && activePage === 'subject') renderSubjectWorkspace();
+  if (kind === 'ai') { renderAiMessages(); updateAiFormState(); }
+}
+let expiryTimer;
+function scheduleExpiry() {
+  clearTimeout(expiryTimer);
+  expiryTimer = setTimeout(refreshSessions, sessions.nextCleanup());
+}
+function refreshSessions() {
+  if (sessions.sync()) {
+    if (activePage !== 'subject') $('subject-chat-messages').replaceChildren();
+    for (const kind of ['overview', 'subject', 'ai']) redrawChat(kind);
+    if ($('sessions').open) renderSessionList();
+  }
+  scheduleExpiry();
+}
+function beginChat(thread, message, pending) {
+  sessions.begin(thread, message, pending);
+  scheduleExpiry();
+}
+function finishChat(thread, kind) {
+  sessions.finish(thread);
+  if (thread.scope === chatScope(kind)) {
+    redrawChat(kind);
+    if ($('sessions').open && sessionKind === kind && !$('session-list').querySelector('form')) renderSessionList();
+  }
+  scheduleExpiry();
+}
+let sessionKind;
+function chooseSession(kind, thread) {
+  const changed = activeThread(kind) !== thread;
+  sessions.select(chatScope(kind), thread);
+  if ($('sessions').open) $('sessions').close();
+  if (kind === 'ai' && changed) resetAiContext();
+  redrawChat(kind);
+  chatInput(kind).focus();
+}
+function renderSessionList() {
+  const scope = chatScope(sessionKind), rows = sessions.list(scope), selected = sessions.current(scope);
+  const list = $('session-list');
+  const subject = subjectByCode(activeSubjectCode);
+  $('session-scope').textContent = sessionKind === 'overview' ? '全学科问答' : sessionKind === 'subject' ? `${subject.name} · 学科问答`
+    : current ? `${current.name} · ${reportBadgeLabel(current)}` : `${subject?.name || '工作台'} · AI 助手`;
+  $('session-info').textContent = sessionStorageError ? '浏览器存储空间不足或不可用，部分会话可能无法保存。' : '仅保存在当前浏览器。最后一条消息超过 7 天后自动删除。';
+  list.replaceChildren();
+  if (!rows.length) {
+    list.append(element('p', 'session-empty', '还没有会话，发送第一条消息后会自动保存。'));
+    return;
+  }
+  for (const row of rows) {
+    const entry = element('div', 'session-entry');
+    const title = row.title || row.messages.find(m => m.role === 'user')?.content.slice(0,50) || '未命名会话';
+    const main = element('button', 'session-main');
+    const stamp = new Date(row.updated).toLocaleString('zh-CN', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit', hour12:false});
+    const label = element('strong', '', title); label.title = title;
+    main.append(label, element('span', '', `${stamp} · ${row.pending ? '回答中…' : row.messages.length + ' 条消息'}${row === selected ? ' · 当前会话' : ''}`));
+    if (row === selected) main.setAttribute('aria-current', 'true');
+    main.onclick = () => chooseSession(sessionKind, row);
+    const rename = element('button', 'session-action', '改名');
+    rename.onclick = () => {
+      const form = element('form', 'session-rename');
+      const input = element('input'); input.value = title; input.maxLength = 60; input.required = true;
+      input.setAttribute('aria-label', '会话名称');
+      const save = element('button', 'session-action', '保存');
+      const cancel = element('button', 'session-action', '取消'); cancel.type = 'button'; cancel.onclick = renderSessionList;
+      form.onsubmit = event => {
+        event.preventDefault();
+        if (!input.value.trim()) { input.focus(); return; }
+        sessions.rename(row, input.value); renderSessionList();
+      };
+      form.append(input, save, cancel); entry.replaceChildren(form); input.select();
+    };
+    const remove = element('button', 'session-action session-remove', '删除');
+    remove.onclick = () => {
+      if (!window.confirm(`确定删除会话「${title}」？删除后无法恢复，Word 和图表将保留。`)) return;
+      sessions.remove(row);
+      if (row === selected) { if (sessionKind === 'ai') resetAiContext(); redrawChat(sessionKind); }
+      renderSessionList(); scheduleExpiry();
+    };
+    entry.append(main, rename, remove); list.append(entry);
+  }
+}
+function setupSessions() {
+  for (const [kind, selector] of [['overview','.overview-chat-head'], ['subject','.subject-chat-head'], ['ai','.ai-side-header']]) {
+    const controls = element('div', 'session-controls');
+    const history = element('button', 'session-history', '会话'); history.type = 'button';
+    history.setAttribute('aria-haspopup','dialog'); history.setAttribute('aria-controls','sessions');
+    const start = element('button', 'session-start', '+'); start.type = 'button';
+    start.title = '新建会话'; start.setAttribute('aria-label', '新建会话');
+    history.onclick = () => {
+      refreshSessions(); sessionKind = kind; renderSessionList(); $('sessions').showModal();
+    };
+    start.onclick = () => chooseSession(kind);
+    controls.append(history, start);
+    const header = document.querySelector(selector);
+    if (kind === 'ai') $('ai-sidebar-collapse').before(controls); else header.append(controls);
+    chatInput(kind).addEventListener('input', event => { activeThread(kind).draft = event.target.value; });
+  }
+  $('sessions').addEventListener('close', () => $('session-list').replaceChildren());
+  $('session-close').onclick = () => $('sessions').close();
+  $('session-new').onclick = () => chooseSession(sessionKind);
+  window.addEventListener('pageshow', refreshSessions);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshSessions(); });
+  window.addEventListener('storage', event => { if (!event.key || event.key.startsWith(ChatSessions.PREFIX)) refreshSessions(); });
+  scheduleExpiry();
 }
 function subjectByCode(code) { return (bootstrap?.subjects || []).find(row => row.code === code) || null; }
-function getSubjectConversation(code) {
-  if (!subjectChatCache.has(code)) subjectChatCache.set(code, loadConversationFromStorage(`${SUBJECT_CHAT_STORAGE_PREFIX}${code}`));
-  return subjectChatCache.get(code);
-}
 function primaryReportForSubject(code) {
   const rows = reportLibrary.filter(row => row.code === code);
   if (current?.code === code && rows.some(row => row.id === current.id)) return current;
@@ -129,7 +234,7 @@ function renderChatSuggestions(box, suggestions, onPick, buttonClass = 'central-
   if (!box) return;
   box.replaceChildren(...suggestions.map(text => {
     const button = element('button', buttonClass, text); button.type = 'button';
-    button.disabled = box.id === 'subject-suggestions' ? getSubjectConversation(activeSubjectCode).pending : overviewChat.pending;
+    button.disabled = activeThread(box.id === 'subject-suggestions' ? 'subject' : 'overview').pending;
     button.addEventListener('click', () => onPick(text)); return button;
   }));
 }
@@ -164,38 +269,38 @@ function subjectBasis(response) {
 }
 function renderOverviewChat() {
   const box = $('overview-chat-messages'); if (!box || !bootstrap) return;
+  const overviewChat = activeThread('overview');
+  syncChatInput('overview', overviewChat);
   const withReports = new Set(reportLibrary.map(row => row.code)).size;
   $('overview-chat-meta').textContent = `已覆盖 ${withReports} 个学科的报告`;
   box.hidden = !overviewChat.messages.length;
-  if (!box.hidden) renderCentralChatMessages(box, overviewChat);
+  if (box.hidden) box.replaceChildren(); else renderCentralChatMessages(box, overviewChat);
   renderChatSuggestions($('overview-chat-suggestions'), OVERVIEW_CHAT_SUGGESTIONS, sendOverviewChatMessage);
   $('overview-chat-send').disabled = overviewChat.pending;
   $('overview-chat-send').textContent = overviewChat.pending ? '思考中…' : '发送';
   syncChatModelNotes();
 }
 async function sendOverviewChatMessage(messageOverride) {
+  refreshSessions();
+  const overviewChat = activeThread('overview');
   if (overviewChat.pending) return;
   const input = $('overview-chat-input');
   const message = String(messageOverride === undefined ? input.value : messageOverride).trim();
   if (!message) { input.focus(); return; }
   const history = chatHistory(overviewChat);
   if (messageOverride === undefined) { input.value = ''; updateCentralChatInputHeight(input); }
-  overviewChat.messages.push({role: 'user', content: message, status: 'ready'});
+  overviewChat.draft = input.value;
   const pending = {role: 'assistant', content: '正在汇总全部学科目录与报告概况', status: 'pending'};
-  overviewChat.messages.push(pending); overviewChat.pending = true; renderOverviewChat();
+  beginChat(overviewChat, message, pending); renderOverviewChat();
   try {
     const response = await api('/api/ai/chat', {message, history, context: {page: 'overview', scope: 'all_subjects'}}, {personalKey: true});
     settleAssistantResponse(pending, response, allSubjectBasis(response));
   } catch (error) {
     pending.status = 'error'; pending.content = `AI 助手请求失败：${error.message}`; pending.meta = '请稍后重试，或检查服务状态。';
   } finally {
-    overviewChat.pending = false;
-    if (overviewChat.messages.length > 40) overviewChat.messages = overviewChat.messages.slice(-40);
-    saveConversationToStorage(OVERVIEW_CHAT_STORAGE, overviewChat);
-    renderOverviewChat();
+    finishChat(overviewChat, 'overview');
   }
 }
-const subjectDrafts = new Map();
 function showSubjectTools(open) {
   $('subject-tools').setAttribute('aria-expanded', String(open));
   $('subject-tools').textContent = open ? '返回对话' : '资料与推荐问题';
@@ -214,13 +319,7 @@ function renderSubjectWorkspace() {
   const primary = primaryReportForSubject(subject.code);
   const hasEsi = (bootstrap.esi_subject_codes || []).includes(subject.code) || reports.some(row => row.has_esi);
   document.title = `${subject.name} · 学科工作区 · 学科报告 Agent`;
-  const input = $('subject-chat-input');
-  if (input.dataset.subject !== subject.code) {
-    if (input.dataset.subject) subjectDrafts.set(input.dataset.subject, input.value);
-    input.dataset.subject = subject.code;
-    input.value = subjectDrafts.get(subject.code) || '';
-    updateCentralChatInputHeight(input);
-  }
+  syncChatInput('subject', activeThread('subject'));
   const switcher = $('subject-switch-select');
   if (switcher.options.length !== bootstrap.subjects.length) switcher.replaceChildren(...bootstrap.subjects.map(row => { const option = element('option', '', `${row.name} (${row.code})`); option.value = row.code; return option; }));
   switcher.value = subject.code;
@@ -238,7 +337,7 @@ function renderSubjectWorkspace() {
   $('subject-word-open').disabled = !primary;
   $('subject-charts-open').disabled = !primary;
   $('subject-chat-input').placeholder = `向${subject.name}学科助手提问…`;
-  const conversation = getSubjectConversation(subject.code);
+  const conversation = activeThread('subject');
   renderCentralChatMessages($('subject-chat-messages'), conversation, `关于${subject.name}，你想了解什么？`,
     primary ? '可以询问排名变化、关键数据，或选择推荐问题开始对话。' : '可以先了解学科信息，或准备生成报告所需的材料。');
   renderChatSuggestions($('subject-suggestions'), subjectSuggestions(primary, hasEsi), text => {
@@ -251,15 +350,16 @@ function renderSubjectWorkspace() {
 }
 async function sendSubjectChatMessage(messageOverride) {
   const subject = subjectByCode(activeSubjectCode); if (!subject) return;
-  const conversation = getSubjectConversation(subject.code); if (conversation.pending) return;
+  refreshSessions();
+  const conversation = activeThread('subject'); if (conversation.pending) return;
   const input = $('subject-chat-input');
   const message = String(messageOverride === undefined ? input.value : messageOverride).trim();
   if (!message) { input.focus(); return; }
   const history = chatHistory(conversation);
   if (messageOverride === undefined) { input.value = ''; updateCentralChatInputHeight(input); }
-  conversation.messages.push({role: 'user', content: message, status: 'ready'});
+  conversation.draft = input.value;
   const pending = {role: 'assistant', content: `正在阅读${subject.name}的配置与报告资料`, status: 'pending'};
-  conversation.messages.push(pending); conversation.pending = true; renderSubjectWorkspace();
+  beginChat(conversation, message, pending); renderSubjectWorkspace();
   const report = primaryReportForSubject(subject.code);
   const context = {page: 'subject', scope: 'subject', subject_code: subject.code, job_id: report?.workspace_job_id || '', report_id: report?.id || ''};
   try {
@@ -268,10 +368,7 @@ async function sendSubjectChatMessage(messageOverride) {
   } catch (error) {
     pending.status = 'error'; pending.content = `AI 助手请求失败：${error.message}`; pending.meta = '请稍后重试，或检查服务状态。';
   } finally {
-    conversation.pending = false;
-    if (conversation.messages.length > 40) conversation.messages = conversation.messages.slice(-40);
-    saveConversationToStorage(`${SUBJECT_CHAT_STORAGE_PREFIX}${subject.code}`, conversation);
-    if (activePage === 'subject' && activeSubjectCode === subject.code) renderSubjectWorkspace();
+    finishChat(conversation, 'subject');
   }
 }
 function updateAiScope() {
@@ -399,6 +496,8 @@ function renderAiSuggestions() {
   }));
 }
 function renderAiMessages() {
+  const thread = activeThread('ai'), aiMessages = thread.messages;
+  syncChatInput('ai', thread);
   const box = $('ai-messages'); if (!box) return;
   if (!aiMessages.length) {
     const empty = element('div', 'ai-empty');
@@ -420,6 +519,7 @@ function renderAiMessages() {
   box.scrollTop = box.scrollHeight;
 }
 function updateAiFormState() {
+  const aiPending = activeThread('ai').pending;
   $('ai-send').disabled = aiPending || !!pendingReportId;
   $('ai-send').textContent = aiPending ? '回答中…' : '发送';
 }
@@ -542,7 +642,7 @@ async function openWordEditorFromSidebar() {
   if (!current?.id) {
     const rows = scopedReports();
     const fallback = rows.find(row => row.id === selectedReportId) || rows[0];
-    if (fallback) await selectReport(fallback.id, {preserveMessages: true});
+    if (fallback) await selectReport(fallback.id);
   }
   if (!current?.id) {
     notice('请先选择一个 Word 对象，或在“任务运行”生成一份新报告。'); return;
@@ -554,17 +654,16 @@ async function openWordEditorFromSidebar() {
 }
 async function returnToWordSource() { await openWordEditorFromSidebar(); }
 async function sendAiMessage(messageOverride) {
-  if (aiPending || pendingReportId) return;
+  refreshSessions();
+  const thread = activeThread('ai');
+  if (thread.pending || pendingReportId) return;
   const input = $('ai-input');
   const message = String(messageOverride === undefined ? input.value : messageOverride).trim();
   if (!message) { input.focus(); return; }
-  const messages = aiMessages;
-  const history = aiMessages.filter(item => item.role === 'user' || item.status === 'ready').slice(-10).map(item => ({role: item.role, content: item.content}));
-  input.value = '';
-  updateAiInputHeight();
-  aiMessages.push({role: 'user', content: message, status: 'ready'});
+  const history = chatHistory(thread);
+  input.value = ''; thread.draft = ''; updateAiInputHeight();
   const pending = {role: 'assistant', content: '正在阅读当前报告与引用材料', status: 'pending'};
-  aiMessages.push(pending); aiPending = true; updateAiFormState(); renderAiMessages();
+  beginChat(thread, message, pending); updateAiFormState(); renderAiMessages();
   const context = {
     page: activePage,
     ...(activeSubjectCode ? {scope: 'subject', subject_code: activeSubjectCode} : {}),
@@ -593,10 +692,7 @@ async function sendAiMessage(messageOverride) {
   } catch (error) {
     pending.status = 'error'; pending.content = `AI 助手请求失败：${error.message}`; pending.meta = '请稍后重试，或检查本机服务状态。';
   } finally {
-    if (messages === aiMessages) {
-      aiPending = false; updateAiFormState(); renderAiMessages();
-      if (aiMessages.length > 40) aiMessages = aiMessages.slice(-40);
-    }
+    finishChat(thread, 'ai');
   }
 }
 function renderPersonalKeyPage(status = {}) {
@@ -673,7 +769,7 @@ async function restoreReportSelection() {
   const preferred = activeSubjectCode ? primaryReportForSubject(activeSubjectCode) :
     savedReport(reportLibrary, null) || reportLibrary.find(row => row.id === job?.report?.id)
       || reportLibrary.find(row => row.code === bootstrap.default_subject_code) || reportLibrary[0];
-  if (preferred) return selectReport(preferred.id, {preserveMessages: true});
+  if (preferred) return selectReport(preferred.id);
   renderEmptyReportState();
   renderArtifacts();
 }
@@ -688,11 +784,10 @@ function changeSubjectScope(code) {
   $('word-search').placeholder = code ? '搜索报告版本或榜单' : '搜索学科名称或学科代码';
   $('subject').value = code || job?.subject?.code || bootstrap.default_subject_code;
   updateSubject();
-  $('word-search').value = ''; $('ai-input').value = ''; updateAiInputHeight();
-  aiMessages = []; aiPending = false; updateAiFormState();
+  $('word-search').value = '';
   selectedArtifactId = null; artifactListKey = ''; lastArtifactCount = 0; artifactAiLoading = null;
   followStage = true; selectedStage = null; resultKey = ''; resultImageId = null;
-  renderEmptyReportState(); renderAiMessages(); renderReportLibrary(); renderJob();
+  renderEmptyReportState(); renderReportLibrary(); renderJob();
   if (reportLibraryLoaded) restoreReportSelection().catch(error => notice(error.message));
 }
 function updateRouteUi(route, push = false, replace = false, subjectCode = activeSubjectCode) {
@@ -708,6 +803,7 @@ function updateRouteUi(route, push = false, replace = false, subjectCode = activ
     $('subject').value = activeSubjectCode || job?.subject?.code || bootstrap.default_subject_code;
     $('subject-switch-select').value = activeSubjectCode || ''; return;
   }
+  if ($('sessions').open) $('sessions').close();
   activePage = route;
   if (code !== activeSubjectCode) changeSubjectScope(code);
   const meta = PAGE_META[route];
@@ -1462,6 +1558,7 @@ async function refreshReportLibrary() {
 }
 function renderEmptyReportState() {
   current = null; selectedReportId = null; activeWorkspaceId = null;
+  redrawChat('ai');
   $('ai-input').placeholder = activeSubjectCode ? `向${subjectByCode(activeSubjectCode).name}学科助手提问…` : '针对当前报告、图表或 Word 选区提问…';
   $('current-label').textContent = '暂无 Word'; $('current-label').className = 'label';
   $('current-pages').textContent = ''; $('current-code').textContent = '—'; $('current-name').textContent = '暂无 Word';
@@ -1509,18 +1606,18 @@ async function selectReport(identifier, options = {}) {
   if (wasOpen) showReportWorkspace('review');
   current = detail; selectedReportId = detail.id; activeWorkspaceId = detail.workspace_job_id || null;
   setSelectedReportStorage(detail.id);
-  if (changed) { selectedArtifactId = null; resetAiContext(); }
-  if (changed && !options.preserveMessages) {
-    aiMessages = []; aiPending = false; updateAiFormState(); renderAiMessages();
+  if (changed) {
+    if (sessionKind === 'ai' && $('sessions').open) $('sessions').close();
+    selectedArtifactId = null; resetAiContext();
   }
   renderCurrentReport(); renderReportLibrary();
-  if (changed) { renderAiMessages(); renderAiSuggestions(); }
+  if (changed) { redrawChat('ai'); renderAiSuggestions(); }
   if (options.navigate) go('reports');
   return current;
 }
 async function showCurrent(report) {
   if (!report?.id) return null;
-  return selectReport(report.id, {preserveMessages: true});
+  return selectReport(report.id);
 }
 async function deleteReport(report) {
   if (!report?.id) return false;
@@ -1543,7 +1640,7 @@ async function deleteReport(report) {
   renderJob(); await refreshReportLibrary();
   if (request !== reportRequest) return true;
   if (deletingSelected && current?.id === report.id) {
-    aiMessages = []; aiPending = false; updateAiFormState(); renderAiMessages(); resetAiContext();
+    resetAiContext();
     setSelectedReportStorage('');
     renderEmptyReportState();
     await restoreReportSelection();
@@ -1571,7 +1668,7 @@ async function pollJob() {
       await refreshReportLibrary();
       $('report-count').textContent = reportLibrary.length;
       if (generatedId && scopedJob()?.report?.id === generatedId && !officeEditor && !editorDirty) {
-        if (!await selectReport(generatedId, {preserveMessages: false})) return;
+        if (!await selectReport(generatedId)) return;
         notice(`本次生成的 Word《${current?.name || job.subject?.name || ''}》已自动选中。`);
         if (shouldOpenReport && activePage === 'generate') go('reports');
       }
@@ -1586,7 +1683,7 @@ async function startJob() {
   if (activeSubjectCode !== code) return;
   notice(''); $('start').disabled = true;
   followStage = true; resultImageId = null; resultKey = '';
-  aiMessages = []; aiPending = false; updateAiFormState(); renderAiMessages(); resetAiContext();
+  resetAiContext();
   artifacts = []; selectedArtifactId = null; artifactListKey = ''; lastArtifactCount = 0; $('artifact-explorer').hidden = true;
   try {
     job = (await api('/api/jobs', {subject_code: code}, {personalKey: true})).job;
@@ -1643,7 +1740,7 @@ $('word-search').addEventListener('input', renderReportLibrary);
 $('ai-report-select').addEventListener('change', event => {
   const identifier = event.target.value;
   if (!identifier) return;
-  selectReport(identifier, {preserveMessages: false}).catch(error => notice(error.message));
+  selectReport(identifier).catch(error => notice(error.message));
 });
 $('ai-edit-word').addEventListener('click', () => openWordEditorFromSidebar().catch(error => notice(error.message)));
 $('ask-ai-word').addEventListener('click', () => {
@@ -1768,6 +1865,7 @@ window.matchMedia('(max-width: 1120px)').addEventListener('change', () => {
 window.addEventListener('popstate', () => { const next = parseAppPath(); if (bootstrap) updateRouteUi(next.route, false, false, next.subjectCode); });
 setInterval(() => {if (busy()) renderElapsed();}, 1000);
 
+setupSessions();
 (async function init() {
   restoreLeftSidebarState();
   restoreAiSidebarState();

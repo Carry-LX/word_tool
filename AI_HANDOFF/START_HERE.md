@@ -1,5 +1,7 @@
 # word_tool：其他 AI 接手入口
 
+2026-12-29 更新至 `20261229-5`。会话管理和七天清理见 HANDOFF 最新段落。`frontend/demo/chat-sessions.js` 必须与 `app.js`、`index.html`、`workspace.css` 同步发布，先加载会话脚本。
+
 2026-12-29 更新至 `20261229-4`。任务运行页和总览选学科都进入独立工作区。学科内四个入口、报告筛选和问答校验见 HANDOFF「学科工作区贯通」。
 
 2026-12-29 的界面布局见 HANDOFF「工作台布局与窄屏复查」。前端入口为 `frontend/demo/index.html`，配套 `app.js`、`workspace.css` 和 `campus.svg` 需要同步发布。
